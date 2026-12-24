@@ -1317,3 +1317,21 @@ AI 생성은 OpenAI 또는 Anthropic API 키를 한 개 이상 입력해 슬라�
   - `node -c server.js; node -c app.js; node -c ai-intake.js`: 구문 및 정적 무결성 검증 100% 통과 (Exit code: 0).
   - `server.js` 내 PowerShell `psScript` 구문 파서 검사(`System.Management.Automation.Language.Parser`): 파싱 오류 0건 (`PS_SYNTAX_OK`).
   - 임시 포트(`18765`) 헤드리스 서버 API 검증(`SERVER_AND_APP_CHECKS_OK`): `GET /api/fs/status` 200 확인, 비허용 경로 `/api/fs/save-direct` 409(`needSaveAs: true`) 차단 확인, 허용 경로 시드 및 서버 재시작 후 `/api/fs/save-direct` 200 및 디스크 파일 덮어쓰기 확인, `app.js` 내 의도치 않은 `downloadProject(` 호출 0건 정적 검증 통과.
+
+## [2026-12-24 18:27] 업데이트 이력 (Commit ID: 1f82104)
+- **수정 내용**:
+  - `app.js`:
+    - **2종 MP3 배경음악(전체 PPT BGM + 슬라이드별 BGM) 오디오 에셋 풀 및 MP3 검증 구현 (`audioAssetStore`, `registerAudioAsset`, `clearAudioAssetStore`, `validateMp3File`, `sanitizeBgmConfig`)**: MP3 바이너리를 `state`/`history`와 분리해 Undo 메모리 폭증을 방지하고, `.mp3` 확장자·MIME·용량(단일 25MB / 합산 80MB)·선두 바이트 시그니처(`ID3` 또는 MPEG 프레임 싱크 `0xFF 0xE0`) 검증을 추가.
+    - **2채널 우선순위 재생 엔진 구현 (`bgmController`, `renderPresentBgmOverlay`)**: 전체 BGM과 슬라이드 BGM이 겹칠 때 슬라이드 BGM을 최우선 재생하며 전체 BGM은 페이드아웃 후 재생 위치를 보존한 채 일시정지하고, 슬라이드 BGM이 없는 페이지로 이동 시 멈췄던 위치부터 자연스럽게 이어서(Resume) 재생하도록 구현. 반복 재생(`loop: true` 기본값, 체크박스로 1회 재생 전환) 및 해당 슬라이드 전체 BGM 일시 무음(`muteGlobal`) 옵션 지원.
+    - **편집 모드 미리듣기 · 발표 모드 자동 재생 및 이중 창 에코 방지 (`BroadcastChannel`)**: 편집 중에는 자동 재생 없이 미리듣기(`▶`/`⏹`)로만 청취하고, 전체 화면(`F`) 및 이중 창 발표(`?mode=present`) 진입 시 자동 재생·종료 시 자동 정지되도록 연동. 이중 창에서는 편집 창 오디오를 차단하고 미보유 MP3를 `REQUEST_AUDIO_ASSET`/`SYNC_AUDIO_ASSET`으로 1회 온디맨드 동기화하며, `NotAllowedError` 발생 시 클릭 해제 배너를 표시.
+    - **`.txt` 프로젝트 저장·불러오기 내장 및 썸네일 배지 (`serializeProject`, `parseProject`, `loadProjectFile`, `renderPages`, `renderBgmControls`)**: 참조 중인 MP3만 `presentation.audioAssets`에 중복 없이 Base64 내장 저장(기존 `.txt` 하위 호환)하고, 상단 슬라이드 썸네일 헤더에 `🎵`/`🔇` 배지를 표시.
+  - `index.html`:
+    - 좌측 `.editor-panel`에 `04 배경음악 (BGM)` 아코디언 섹션(`#bgmSection`), 전체/슬라이드 BGM 업로드·미리듣기·볼륨·반복·활성화·일시 무음 UI 및 숨겨진 MP3 파일 입력(`#globalBgmInput`, `#slideBgmInput`) 추가, 캐시 버스팅 쿼리(`?v=20261224-bgm1`) 갱신.
+  - `style.css`:
+    - BGM 패널 카드, 우선순위 배지, 볼륨 슬라이더, 슬라이드 썸네일 BGM 배지(`.page-bgm-badge`), 발표 모드 플로팅 미니 오디오 컨트롤러(`.bgm-present-control`) 스타일 추가.
+  - `server.js`:
+    - 정적 파일 `mime` 맵에 `".mp3": "audio/mpeg"` 추가.
+  - `txts/[00]영국영어발음.txt`:
+    - 작업 중 추가된 프로젝트 `.txt` 파일 함께 스테이징·커밋.
+- **검증 결과**:
+  - `node --check app.js; node --check server.js`: 구문 및 정적 무결성 검증 100% 통과 (Exit code: 0).
