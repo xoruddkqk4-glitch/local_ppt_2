@@ -5709,3 +5709,285 @@ body[data-design="broadside"] #presentationStage .card {
   border-radius: 2px !important;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.05) !important;
 }
+
+/* ============================================================================
+ * 04 배경음악 (BGM) 패널 · 슬라이드 배지 · 발표 모드 미니 오디오 컨트롤러
+ * ============================================================================ */
+.bgm-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.bgm-status-badge.is-slide {
+  color: #6d28d9;
+  background: #f5f3ff;
+  border-color: #c4b5fd;
+}
+
+.bgm-status-badge.is-global {
+  color: #047857;
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+}
+
+.bgm-status-badge.is-muted {
+  color: #475569;
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.bgm-card {
+  border: 1.5px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 10px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.bgm-card-slide {
+  border-color: #93c5fd;
+  background: #f0f7ff;
+}
+
+.bgm-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.bgm-role-chip {
+  font-size: 10px;
+  font-weight: 850;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  white-space: nowrap;
+}
+
+.bgm-role-chip.is-priority {
+  background: #7c3aed;
+  color: #ffffff;
+}
+
+.bgm-priority-guide {
+  margin: 0 !important;
+  font-size: 10.5px !important;
+  color: #3730a3 !important;
+  line-height: 1.35;
+}
+
+.bgm-file-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  background: #ffffff;
+  border: 1px dashed #cbd5e1;
+  border-radius: 4px;
+  padding: 5px 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bgm-file-name.has-file {
+  color: #0f172a;
+  border-style: solid;
+  border-color: #94a3b8;
+}
+
+.bgm-actions {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.bgm-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 7px !important;
+  font-size: 11px !important;
+  font-weight: 800 !important;
+  white-space: nowrap;
+}
+
+.bgm-btn.is-playing {
+  background: #7c3aed !important;
+  color: #ffffff !important;
+  border-color: #5b21b6 !important;
+}
+
+.bgm-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid #cbd5e1;
+}
+
+.bgm-volume-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #334155;
+}
+
+.bgm-volume-row input[type="range"] {
+  flex: 1 1 auto;
+  cursor: pointer;
+  accent-color: #2563eb;
+}
+
+.bgm-volume-val {
+  min-width: 32px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.bgm-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.bgm-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #1e293b;
+  cursor: pointer;
+}
+
+.bgm-checkbox-label input[type="checkbox"] {
+  margin: 0;
+  cursor: pointer;
+  accent-color: #2563eb;
+}
+
+.bgm-mute-global-label {
+  padding-top: 6px;
+  border-top: 1px dashed #bfdbfe;
+  font-size: 11px;
+}
+
+.bgm-footnote {
+  margin: 0 !important;
+  font-size: 10.5px !important;
+  color: #475569 !important;
+  line-height: 1.4;
+}
+
+/* 상단 슬라이드 썸네일 BGM 배지 */
+.page-item-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.page-bgm-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 1px 3px;
+  border-radius: 3px;
+  background: #ede9fe;
+  border: 1px solid #c4b5fd;
+  color: #6d28d9;
+}
+
+.page-bgm-badge.is-muted {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+/* 발표 모드 플로팅 미니 오디오 컨트롤러 */
+.bgm-present-control {
+  display: none;
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 9999;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #f8fafc;
+  font-family: "Pretendard", system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  opacity: 0.38;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  pointer-events: auto;
+  max-width: min(380px, 90vw);
+}
+
+.presentation-stage:fullscreen .bgm-present-control,
+.presentation-stage.is-fullscreen .bgm-present-control,
+body.is-present-mode .presentation-stage .bgm-present-control {
+  display: inline-flex;
+}
+
+.bgm-present-control:hover,
+.bgm-present-control.is-autoplay-blocked {
+  opacity: 1;
+}
+
+.bgm-present-control.is-autoplay-blocked {
+  background: rgba(109, 40, 217, 0.94);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.bgm-present-track {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+}
+
+.bgm-present-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bgm-present-btn:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.bgm-present-volume {
+  width: 64px;
+  cursor: pointer;
+  accent-color: #60a5fa;
+}

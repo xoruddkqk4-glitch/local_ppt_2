@@ -185,12 +185,53 @@ function broadcastState() {
       design: state.design,
       customPalette: state.customPalette,
       fixedOverlays: state.fixedOverlays,
+      bgm: state.bgm || null,
       pages: state.pages,
       currentPageIndex: state.currentPageIndex,
       fullscreenAnimStep: typeof fullscreenAnimStep !== "undefined" ? fullscreenAnimStep : 0
     });
   } catch (err) {
     console.warn("Sync error:", err);
+  }
+}
+
+function pushAudioAssetToPresenter(assetId) {
+  if (!syncChannel || isPresentMode || !assetId) return;
+  const asset = audioAssetStore.get(assetId);
+  if (!asset || !asset.dataUrl) return;
+  try {
+    syncChannel.postMessage({
+      action: "SYNC_AUDIO_ASSET",
+      sessionId: currentSessionId,
+      asset: {
+        id: asset.id,
+        fileName: asset.fileName,
+        mimeType: asset.mimeType || "audio/mpeg",
+        size: asset.size,
+        dataUrl: asset.dataUrl
+      }
+    });
+  } catch (err) {
+    console.warn("Audio asset sync error:", err);
+  }
+}
+
+const requestedAudioAssetIds = new Set();
+
+function requestMissingAudioAssets() {
+  if (!syncChannel || !isPresentMode) return;
+  const needed = getReferencedAudioAssetIds();
+  const missing = needed.filter((id) => !audioAssetStore.has(id) && !requestedAudioAssetIds.has(id));
+  if (!missing.length) return;
+  missing.forEach((id) => requestedAudioAssetIds.add(id));
+  try {
+    syncChannel.postMessage({
+      action: "REQUEST_AUDIO_ASSET",
+      sessionId: currentSessionId,
+      assetIds: missing
+    });
+  } catch (err) {
+    console.warn("Audio asset request error:", err);
   }
 }
 
@@ -397,6 +438,7 @@ const state = {
   design: "bauhaus",
   customPalette: null,
   fixedOverlays: defaultFixedOverlays(),
+  bgm: null,
   pages: [createCoverPage()],
   currentPageIndex: 0,
   selectedPageIndices: new Set([0]),
@@ -406,6 +448,728 @@ const state = {
   guides: [],
   history: []
 };
+
+// ============================================================================
+// 배경음악 (BGM) 오디오 에셋 풀 · MP3 검증 · 2채널 우선순위 재생 엔진
+// ============================================================================
+const MAX_BGM_FILE_BYTES = 25 * 1024 * 1024; // 단일 MP3 최대 25MB
+const MAX_TOTAL_BGM_BYTES = 80 * 1024 * 1024; // 프로젝트 합산 최대 80MB
+const audioAssetStore = new Map();
+
+function formatBytes(bytes) {
+  const num = Number(bytes) || 0;
+  if (num < 1024) return `${num} B`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`;
+  return `${(num / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function dataUrlToBlob(dataUrl) {
+  const str = String(dataUrl || "");
+  const commaIdx = str.indexOf(",");
+  if (commaIdx < 0) return null;
+  const header = str.slice(0, commaIdx);
+  const base64 = str.slice(commaIdx + 1);
+  const mimeMatch = header.match(/data:([^;]+)/i);
+  const mimeType = mimeMatch ? mimeMatch[1] : "audio/mpeg";
+  const binary = atob(base64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType });
+}
+
+function registerAudioAsset(asset) {
+  if (!asset || !asset.id || !asset.dataUrl) return null;
+  const existing = audioAssetStore.get(asset.id);
+  if (existing && existing.dataUrl === asset.dataUrl && existing.objectUrl) {
+    return existing;
+  }
+  if (existing && existing.objectUrl) {
+    try { URL.revokeObjectURL(existing.objectUrl); } catch {}
+  }
+  let objectUrl = "";
+  try {
+    const blob = dataUrlToBlob(asset.dataUrl);
+    if (blob) objectUrl = URL.createObjectURL(blob);
+  } catch (err) {
+    console.warn("Audio Blob URL 생성 실패:", err);
+  }
+  const entry = {
+    id: String(asset.id),
+    fileName: String(asset.fileName || "bgm.mp3"),
+    mimeType: String(asset.mimeType || "audio/mpeg"),
+    size: Number(asset.size) || 0,
+    dataUrl: String(asset.dataUrl),
+    objectUrl: objectUrl || String(asset.dataUrl)
+  };
+  audioAssetStore.set(entry.id, entry);
+  return entry;
+}
+
+function clearAudioAssetStore() {
+  audioAssetStore.forEach((entry) => {
+    if (entry?.objectUrl && entry.objectUrl.startsWith("blob:")) {
+      try { URL.revokeObjectURL(entry.objectUrl); } catch {}
+    }
+  });
+  audioAssetStore.clear();
+  if (typeof requestedAudioAssetIds !== "undefined") {
+    requestedAudioAssetIds.clear();
+  }
+}
+
+function sanitizeBgmConfig(raw, isSlide = false) {
+  if (!raw || typeof raw !== "object") return null;
+  const hasAsset = Boolean(raw.assetId && typeof raw.assetId === "string");
+  const muteGlobal = Boolean(raw.muteGlobal);
+  if (!hasAsset && !(isSlide && muteGlobal)) return null;
+  const cfg = {
+    assetId: hasAsset ? String(raw.assetId) : "",
+    fileName: hasAsset ? String(raw.fileName || "bgm.mp3") : "",
+    size: hasAsset ? Math.max(0, Number(raw.size) || 0) : 0,
+    volume: clamp(0, Number.isFinite(Number(raw.volume)) ? Number(raw.volume) : (isSlide ? 0.85 : 0.7), 1),
+    loop: raw.loop !== false,
+    enabled: raw.enabled !== false
+  };
+  if (isSlide) cfg.muteGlobal = muteGlobal;
+  return cfg;
+}
+
+function getReferencedAudioAssetIds() {
+  const ids = new Set();
+  if (state.bgm?.assetId) ids.add(state.bgm.assetId);
+  if (Array.isArray(state.pages)) {
+    state.pages.forEach((page) => {
+      if (page?.bgm?.assetId) ids.add(page.bgm.assetId);
+    });
+  }
+  return Array.from(ids);
+}
+
+function getTotalReferencedAudioBytes(excludeAssetId = null) {
+  let total = 0;
+  getReferencedAudioAssetIds().forEach((id) => {
+    if (excludeAssetId && id === excludeAssetId) return;
+    const entry = audioAssetStore.get(id);
+    if (entry) total += Number(entry.size) || 0;
+  });
+  return total;
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("파일을 읽을 수 없습니다."));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function validateMp3File(file) {
+  if (!file) throw new Error("선택된 파일이 없습니다.");
+  const name = String(file.name || "");
+  if (!/\.mp3$/i.test(name)) {
+    throw new Error("MP3(.mp3) 형식의 오디오 파일만 추가할 수 있습니다.");
+  }
+  const mime = String(file.type || "").toLowerCase();
+  if (mime && mime !== "audio/mpeg" && mime !== "audio/mp3" && mime !== "audio/x-mp3") {
+    throw new Error(`지원되지 않는 오디오 형식(${mime})입니다. MP3 파일을 선택해 주세요.`);
+  }
+  if (file.size <= 0) {
+    throw new Error("빈 파일은 추가할 수 없습니다.");
+  }
+  if (file.size > MAX_BGM_FILE_BYTES) {
+    throw new Error(`단일 MP3 파일은 최대 ${formatBytes(MAX_BGM_FILE_BYTES)}까지 지원합니다. (현재: ${formatBytes(file.size)})`);
+  }
+  const headerBuffer = await file.slice(0, 4).arrayBuffer();
+  const bytes = new Uint8Array(headerBuffer);
+  const isId3 = bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33;
+  const isMpegFrame = bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
+  if (!isId3 && !isMpegFrame) {
+    throw new Error("유효한 MP3 오디오 파일 헤더가 확인되지 않았습니다. 정상적인 MP3 파일을 선택해 주세요.");
+  }
+  return true;
+}
+
+const bgmController = {
+  globalAudio: typeof Audio !== "undefined" ? new Audio() : null,
+  slideAudio: typeof Audio !== "undefined" ? new Audio() : null,
+  previewAudio: typeof Audio !== "undefined" ? new Audio() : null,
+  globalAssetId: null,
+  slideAssetId: null,
+  activeTrack: "none", // "none" | "global" | "slide"
+  activeFileName: "",
+  lastSlidePageId: null,
+  isPresentationActive: false,
+  isMuted: false,
+  userPausedInPresent: false,
+  autoplayBlocked: false,
+  previewScope: null, // "global" | "slide" | null
+  transitionToken: 0,
+  fadeRafs: new WeakMap(),
+  unlockBound: false,
+
+  init() {
+    if (this.previewAudio) {
+      this.previewAudio.addEventListener("ended", () => {
+        this.previewScope = null;
+        if (typeof renderBgmControls === "function") renderBgmControls();
+      });
+    }
+    if (this.globalAudio) this.globalAudio.preload = "auto";
+    if (this.slideAudio) this.slideAudio.preload = "auto";
+  },
+
+  cancelFade(audioEl) {
+    if (!audioEl) return;
+    const rafId = this.fadeRafs.get(audioEl);
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      this.fadeRafs.delete(audioEl);
+    }
+  },
+
+  fadeVolume(audioEl, targetVolume, durationMs, token, onDone) {
+    if (!audioEl) {
+      if (onDone) onDone();
+      return;
+    }
+    this.cancelFade(audioEl);
+    const startVol = Number.isFinite(audioEl.volume) ? audioEl.volume : 0;
+    const endVol = clamp(0, Number(targetVolume) || 0, 1);
+    if (durationMs <= 0 || Math.abs(endVol - startVol) < 0.01) {
+      audioEl.volume = endVol;
+      if (onDone) onDone();
+      return;
+    }
+    const startTime = performance.now();
+    const step = (now) => {
+      if (token !== this.transitionToken) return;
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / durationMs);
+      audioEl.volume = clamp(0, startVol + (endVol - startVol) * t, 1);
+      if (t < 1) {
+        this.fadeRafs.set(audioEl, requestAnimationFrame(step));
+      } else {
+        this.fadeRafs.delete(audioEl);
+        if (onDone) onDone();
+      }
+    };
+    this.fadeRafs.set(audioEl, requestAnimationFrame(step));
+  },
+
+  bindAutoplayUnlock() {
+    if (this.unlockBound) return;
+    this.unlockBound = true;
+    const unlock = () => {
+      this.unlockBound = false;
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+      if (this.isPresentationActive && this.autoplayBlocked) {
+        this.autoplayBlocked = false;
+        this.syncForPresentation();
+      }
+    };
+    window.addEventListener("pointerdown", unlock, true);
+    window.addEventListener("keydown", unlock, true);
+  },
+
+  safePlay(audioEl, token) {
+    if (!audioEl) return Promise.resolve(false);
+    const promise = audioEl.play();
+    if (!promise || typeof promise.then !== "function") return Promise.resolve(true);
+    return promise.then(() => {
+      if (token === this.transitionToken) {
+        this.autoplayBlocked = false;
+        if (typeof renderPresentBgmOverlay === "function") renderPresentBgmOverlay();
+      }
+      return true;
+    }).catch((err) => {
+      if (err?.name === "NotAllowedError" && token === this.transitionToken) {
+        this.autoplayBlocked = true;
+        this.bindAutoplayUnlock();
+        if (typeof renderPresentBgmOverlay === "function") renderPresentBgmOverlay();
+      }
+      return false;
+    });
+  },
+
+  togglePreview(scope) {
+    if (!this.previewAudio) return;
+    if (this.previewScope === scope) {
+      this.stopPreview();
+      return;
+    }
+    const page = currentPage();
+    const cfg = scope === "slide" ? page?.bgm : state.bgm;
+    if (!cfg || !cfg.assetId) return;
+    const asset = audioAssetStore.get(cfg.assetId);
+    if (!asset?.objectUrl) {
+      showSaveToast("⚠️ 오디오 파일을 찾을 수 없습니다. MP3를 다시 선택해 주세요.");
+      return;
+    }
+    this.stopPreview();
+    this.previewAudio.src = asset.objectUrl;
+    this.previewAudio.currentTime = 0;
+    this.previewAudio.loop = cfg.loop !== false;
+    this.previewAudio.volume = clamp(0, cfg.volume ?? (scope === "slide" ? 0.85 : 0.7), 1);
+    this.previewScope = scope;
+    this.previewAudio.play().catch((err) => {
+      this.previewScope = null;
+      showSaveToast(`⚠️ 미리듣기 재생 실패: ${err.message || "브라우저 정책 차단"}`);
+      if (typeof renderBgmControls === "function") renderBgmControls();
+    });
+    if (typeof renderBgmControls === "function") renderBgmControls();
+  },
+
+  stopPreview() {
+    if (this.previewAudio) {
+      try {
+        this.previewAudio.pause();
+        this.previewAudio.currentTime = 0;
+      } catch {}
+    }
+    this.previewScope = null;
+    if (typeof renderBgmControls === "function") renderBgmControls();
+  },
+
+  enterPresentation() {
+    this.stopPreview();
+    this.userPausedInPresent = false;
+    this.autoplayBlocked = false;
+    this.lastSlidePageId = null;
+    if (this.globalAudio) {
+      this.cancelFade(this.globalAudio);
+      try {
+        this.globalAudio.pause();
+        this.globalAudio.currentTime = 0;
+      } catch {}
+    }
+    if (this.slideAudio) {
+      this.cancelFade(this.slideAudio);
+      try {
+        this.slideAudio.pause();
+        this.slideAudio.currentTime = 0;
+      } catch {}
+    }
+    this.globalAssetId = null;
+    this.slideAssetId = null;
+    this.isPresentationActive = true;
+    this.syncForPresentation();
+  },
+
+  exitPresentation() {
+    this.isPresentationActive = false;
+    this.transitionToken += 1;
+    this.userPausedInPresent = false;
+    this.autoplayBlocked = false;
+    this.activeTrack = "none";
+    this.activeFileName = "";
+    this.lastSlidePageId = null;
+    if (this.globalAudio) {
+      this.cancelFade(this.globalAudio);
+      try {
+        this.globalAudio.pause();
+        this.globalAudio.currentTime = 0;
+      } catch {}
+    }
+    if (this.slideAudio) {
+      this.cancelFade(this.slideAudio);
+      try {
+        this.slideAudio.pause();
+        this.slideAudio.currentTime = 0;
+      } catch {}
+    }
+    this.globalAssetId = null;
+    this.slideAssetId = null;
+    if (typeof renderPresentBgmOverlay === "function") renderPresentBgmOverlay();
+  },
+
+  stopAll() {
+    this.stopPreview();
+    this.exitPresentation();
+  },
+
+  syncForPresentation() {
+    if (!this.isPresentationActive || !this.globalAudio || !this.slideAudio) return;
+    // 이중 창 발표 중에는 편집 창에서 소리가 중복(에코) 재생되지 않도록 차단
+    if (!isPresentMode && presenterWindowRef && !presenterWindowRef.closed) {
+      try {
+        this.globalAudio.pause();
+        this.slideAudio.pause();
+      } catch {}
+      this.activeTrack = "none";
+      if (typeof renderPresentBgmOverlay === "function") renderPresentBgmOverlay();
+      return;
+    }
+
+    const token = ++this.transitionToken;
+    const FADE_MS = 250;
+    const page = currentPage();
+    const slideBgm = page?.bgm || null;
+    const globalBgm = state.bgm || null;
+    const slideAsset = (slideBgm?.enabled !== false && slideBgm?.assetId) ? audioAssetStore.get(slideBgm.assetId) : null;
+    const globalAsset = (globalBgm?.enabled !== false && globalBgm?.assetId) ? audioAssetStore.get(globalBgm.assetId) : null;
+    const muteGlobal = Boolean(slideBgm?.muteGlobal);
+
+    // Case A: 현재 슬라이드 BGM이 유효함 (최우선 재생 + 전체 BGM 일시정지/위치 보존)
+    if (slideAsset && slideAsset.objectUrl) {
+      if (!this.globalAudio.paused) {
+        this.fadeVolume(this.globalAudio, 0, FADE_MS, token, () => {
+          if (token === this.transitionToken) {
+            try { this.globalAudio.pause(); } catch {}
+          }
+        });
+      }
+      const targetVol = this.isMuted ? 0 : clamp(0, slideBgm.volume ?? 0.85, 1);
+      const isNewSlideOrAsset = page.id !== this.lastSlidePageId || this.slideAssetId !== slideBgm.assetId;
+      this.slideAudio.loop = slideBgm.loop !== false;
+
+      if (isNewSlideOrAsset) {
+        if (this.slideAssetId !== slideBgm.assetId) {
+          this.slideAudio.src = slideAsset.objectUrl;
+          this.slideAssetId = slideBgm.assetId;
+        }
+        try { this.slideAudio.currentTime = 0; } catch {}
+        this.slideAudio.volume = 0;
+        if (!this.userPausedInPresent) {
+          this.safePlay(this.slideAudio, token).then((ok) => {
+            if (ok && token === this.transitionToken) {
+              this.fadeVolume(this.slideAudio, targetVol, FADE_MS, token);
+            }
+          });
+        }
+      } else if (!this.userPausedInPresent) {
+        if (this.slideAudio.paused && !(this.slideAudio.loop === false && this.slideAudio.ended)) {
+          this.slideAudio.volume = 0;
+          this.safePlay(this.slideAudio, token).then((ok) => {
+            if (ok && token === this.transitionToken) {
+              this.fadeVolume(this.slideAudio, targetVol, FADE_MS, token);
+            }
+          });
+        } else if (!this.slideAudio.paused) {
+          this.fadeVolume(this.slideAudio, targetVol, 120, token);
+        }
+      }
+
+      this.activeTrack = "slide";
+      this.activeFileName = slideBgm.fileName || slideAsset.fileName || "슬라이드 BGM";
+      this.lastSlidePageId = page.id;
+    } else if (muteGlobal) {
+      // Case B: 슬라이드 BGM 없음 + 전체 BGM 일시 무음 체크 (위치 보존 후 정지)
+      this.cancelFade(this.slideAudio);
+      try {
+        this.slideAudio.pause();
+        this.slideAudio.currentTime = 0;
+      } catch {}
+      this.slideAssetId = null;
+
+      if (!this.globalAudio.paused) {
+        this.fadeVolume(this.globalAudio, 0, FADE_MS, token, () => {
+          if (token === this.transitionToken) {
+            try { this.globalAudio.pause(); } catch {}
+          }
+        });
+      }
+      this.activeTrack = "none";
+      this.activeFileName = "";
+      this.lastSlidePageId = page?.id || null;
+    } else if (globalAsset && globalAsset.objectUrl) {
+      // Case C: 전체 BGM 재생 (이전 슬라이드 BGM 정지·초기화 후, 전체 BGM은 멈췄던 위치에서 이어서 재생)
+      if (!this.slideAudio.paused) {
+        this.fadeVolume(this.slideAudio, 0, FADE_MS, token, () => {
+          if (token === this.transitionToken) {
+            try {
+              this.slideAudio.pause();
+              this.slideAudio.currentTime = 0;
+            } catch {}
+          }
+        });
+      } else {
+        this.cancelFade(this.slideAudio);
+        try { this.slideAudio.currentTime = 0; } catch {}
+      }
+      this.slideAssetId = null;
+
+      const targetVol = this.isMuted ? 0 : clamp(0, globalBgm.volume ?? 0.7, 1);
+      this.globalAudio.loop = globalBgm.loop !== false;
+      if (this.globalAssetId !== globalBgm.assetId) {
+        this.globalAudio.src = globalAsset.objectUrl;
+        try { this.globalAudio.currentTime = 0; } catch {}
+        this.globalAssetId = globalBgm.assetId;
+      }
+
+      if (!this.userPausedInPresent) {
+        if (this.globalAudio.paused && !(this.globalAudio.loop === false && this.globalAudio.ended)) {
+          this.globalAudio.volume = 0;
+          this.safePlay(this.globalAudio, token).then((ok) => {
+            if (ok && token === this.transitionToken) {
+              this.fadeVolume(this.globalAudio, targetVol, FADE_MS, token);
+            }
+          });
+        } else if (!this.globalAudio.paused) {
+          this.fadeVolume(this.globalAudio, targetVol, 120, token);
+        }
+      }
+
+      this.activeTrack = "global";
+      this.activeFileName = globalBgm.fileName || globalAsset.fileName || "전체 BGM";
+      this.lastSlidePageId = page?.id || null;
+    } else {
+      // Case D: 재생할 BGM 없음
+      this.cancelFade(this.slideAudio);
+      this.cancelFade(this.globalAudio);
+      try {
+        this.slideAudio.pause();
+        this.slideAudio.currentTime = 0;
+        this.globalAudio.pause();
+        this.globalAudio.currentTime = 0;
+      } catch {}
+      this.slideAssetId = null;
+      this.activeTrack = "none";
+      this.activeFileName = "";
+      this.lastSlidePageId = page?.id || null;
+    }
+
+    if (typeof renderPresentBgmOverlay === "function") renderPresentBgmOverlay();
+  },
+
+  getActiveAudioElement() {
+    if (this.activeTrack === "slide") return this.slideAudio;
+    if (this.activeTrack === "global") return this.globalAudio;
+    return null;
+  },
+
+  togglePresentPlayPause() {
+    if (this.autoplayBlocked) {
+      this.autoplayBlocked = false;
+      this.userPausedInPresent = false;
+      this.syncForPresentation();
+      return;
+    }
+    const audioEl = this.getActiveAudioElement();
+    if (!audioEl) return;
+    if (this.userPausedInPresent || audioEl.paused) {
+      this.userPausedInPresent = false;
+      this.syncForPresentation();
+    } else {
+      this.userPausedInPresent = true;
+      this.cancelFade(audioEl);
+      try { audioEl.pause(); } catch {}
+      if (typeof renderPresentBgmOverlay === "function") renderPresentBgmOverlay();
+    }
+  },
+
+  togglePresentMute() {
+    this.isMuted = !this.isMuted;
+    const audioEl = this.getActiveAudioElement();
+    if (audioEl) {
+      const cfg = this.activeTrack === "slide" ? currentPage()?.bgm : state.bgm;
+      const baseVol = clamp(0, cfg?.volume ?? (this.activeTrack === "slide" ? 0.85 : 0.7), 1);
+      this.cancelFade(audioEl);
+      audioEl.volume = this.isMuted ? 0 : baseVol;
+    }
+    if (typeof renderPresentBgmOverlay === "function") renderPresentBgmOverlay();
+  },
+
+  setPresentVolume(val) {
+    const vol = clamp(0, Number(val) || 0, 1);
+    if (this.activeTrack === "slide" && currentPage()?.bgm) {
+      currentPage().bgm.volume = vol;
+    } else if (this.activeTrack === "global" && state.bgm) {
+      state.bgm.volume = vol;
+    }
+    if (vol > 0 && this.isMuted) this.isMuted = false;
+    const audioEl = this.getActiveAudioElement();
+    if (audioEl) {
+      this.cancelFade(audioEl);
+      audioEl.volume = this.isMuted ? 0 : vol;
+    }
+    if (typeof renderBgmControls === "function") renderBgmControls();
+    if (typeof renderPresentBgmOverlay === "function") renderPresentBgmOverlay();
+  }
+};
+
+bgmController.init();
+
+function renderPresentBgmOverlay() {
+  if (typeof stage === "undefined" || !stage) return;
+  const isFs = document.fullscreenElement === stage || document.fullscreenElement === document.documentElement || isPresentMode;
+  const existing = stage.querySelector("#bgmPresentControl");
+  const hasAnyBgm = Boolean(bgmController.activeTrack !== "none" || bgmController.autoplayBlocked || state.bgm?.assetId || currentPage()?.bgm?.assetId);
+  if (!isFs || !hasAnyBgm) {
+    if (existing) existing.remove();
+    return;
+  }
+
+  let ctrl = existing;
+  if (!ctrl) {
+    ctrl = document.createElement("div");
+    ctrl.id = "bgmPresentControl";
+    ctrl.className = "bgm-present-control";
+    ctrl.addEventListener("click", (e) => e.stopPropagation());
+    ctrl.addEventListener("pointerdown", (e) => e.stopPropagation());
+    stage.append(ctrl);
+  }
+
+  ctrl.classList.toggle("is-autoplay-blocked", bgmController.autoplayBlocked);
+
+  if (bgmController.autoplayBlocked) {
+    ctrl.innerHTML = `<button type="button" class="bgm-present-btn" data-bgm-action="unlock">🔊 배경음악 재생 시작</button>`;
+    ctrl.querySelector("[data-bgm-action='unlock']")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      bgmController.togglePresentPlayPause();
+    });
+    return;
+  }
+
+  if (bgmController.activeTrack === "none") {
+    ctrl.innerHTML = `<span class="bgm-present-track">🔇 이 슬라이드 무음</span>`;
+    return;
+  }
+
+  const icon = bgmController.activeTrack === "slide" ? "🎵" : "🎼";
+  const prefix = bgmController.activeTrack === "slide" ? "슬라이드" : "전체";
+  const audioEl = bgmController.getActiveAudioElement();
+  const isPaused = bgmController.userPausedInPresent || !audioEl || audioEl.paused;
+  const cfg = bgmController.activeTrack === "slide" ? currentPage()?.bgm : state.bgm;
+  const volPct = Math.round(clamp(0, cfg?.volume ?? 0.7, 1) * 100);
+
+  ctrl.innerHTML = `
+    <span class="bgm-present-track" title="${escapeHtml(bgmController.activeFileName)}">${icon} ${prefix} · ${escapeHtml(bgmController.activeFileName)}</span>
+    <button type="button" class="bgm-present-btn" data-bgm-action="toggle" title="재생/일시정지">${isPaused ? "▶" : "⏸"}</button>
+    <button type="button" class="bgm-present-btn" data-bgm-action="mute" title="음소거">${bgmController.isMuted ? "🔇" : "🔊"}</button>
+    <input type="range" class="bgm-present-volume" min="0" max="100" step="1" value="${bgmController.isMuted ? 0 : volPct}" aria-label="배경음악 볼륨">
+  `;
+
+  ctrl.querySelector("[data-bgm-action='toggle']")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    bgmController.togglePresentPlayPause();
+  });
+  ctrl.querySelector("[data-bgm-action='mute']")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    bgmController.togglePresentMute();
+  });
+  const volInput = ctrl.querySelector(".bgm-present-volume");
+  if (volInput) {
+    volInput.addEventListener("input", (e) => {
+      e.stopPropagation();
+      bgmController.setPresentVolume((Number(e.target.value) || 0) / 100);
+    });
+    volInput.addEventListener("click", (e) => e.stopPropagation());
+  }
+}
+
+function renderBgmControls() {
+  const badge = $("#bgmStatusBadge");
+  const page = typeof currentPage === "function" ? currentPage() : null;
+  const slideBgm = page?.bgm || null;
+  const globalBgm = state.bgm || null;
+  const hasGlobal = Boolean(globalBgm?.assetId);
+  const hasSlide = Boolean(slideBgm?.assetId);
+  const activeSlide = Boolean(hasSlide && slideBgm.enabled !== false && audioAssetStore.has(slideBgm.assetId));
+  const activeGlobal = Boolean(hasGlobal && globalBgm.enabled !== false && audioAssetStore.has(globalBgm.assetId));
+
+  if (badge) {
+    badge.classList.remove("is-slide", "is-global", "is-muted");
+    if (activeSlide) {
+      badge.textContent = "🎵 슬라이드 우선";
+      badge.classList.add("is-slide");
+    } else if (slideBgm?.muteGlobal) {
+      badge.textContent = "🔇 이 장 무음";
+      badge.classList.add("is-muted");
+    } else if (activeGlobal) {
+      badge.textContent = "🎼 전체 BGM";
+      badge.classList.add("is-global");
+    } else {
+      badge.textContent = "🔇 없음";
+      badge.classList.add("is-muted");
+    }
+  }
+
+  // 전체 BGM 카드 UI
+  const gName = $("#globalBgmFileName");
+  const gControls = $("#globalBgmControls");
+  const gPreview = $("#globalBgmPreviewBtn");
+  const gRemove = $("#globalBgmRemoveBtn");
+  const gVol = $("#globalBgmVolume");
+  const gVolVal = $("#globalBgmVolumeVal");
+  const gLoop = $("#globalBgmLoop");
+  const gEnabled = $("#globalBgmEnabled");
+  if (gName) {
+    if (hasGlobal) {
+      gName.textContent = `${globalBgm.fileName || "bgm.mp3"} (${formatBytes(globalBgm.size)})`;
+      gName.title = gName.textContent;
+      gName.classList.add("has-file");
+    } else {
+      gName.textContent = "선택된 MP3 파일 없음";
+      gName.title = "";
+      gName.classList.remove("has-file");
+    }
+  }
+  if (gControls) gControls.hidden = !hasGlobal;
+  if (gRemove) gRemove.hidden = !hasGlobal;
+  if (gPreview) {
+    const isPlayingG = bgmController.previewScope === "global";
+    gPreview.disabled = !hasGlobal;
+    gPreview.classList.toggle("is-playing", isPlayingG);
+    gPreview.textContent = isPlayingG ? "⏹ 정지" : "▶ 미리듣기";
+  }
+  if (hasGlobal) {
+    const pct = Math.round(clamp(0, globalBgm.volume ?? 0.7, 1) * 100);
+    if (gVol && document.activeElement !== gVol) gVol.value = String(pct);
+    if (gVolVal) gVolVal.textContent = `${pct}%`;
+    if (gLoop) gLoop.checked = globalBgm.loop !== false;
+    if (gEnabled) gEnabled.checked = globalBgm.enabled !== false;
+  }
+
+  // 현재 슬라이드 BGM 카드 UI
+  const sHeading = $("#slideBgmHeading");
+  if (sHeading) {
+    const pageNum = String((state.currentPageIndex || 0) + 1).padStart(2, "0");
+    sHeading.textContent = `🎵 현재 슬라이드 (PAGE ${pageNum})`;
+  }
+  const sName = $("#slideBgmFileName");
+  const sControls = $("#slideBgmControls");
+  const sPreview = $("#slideBgmPreviewBtn");
+  const sRemove = $("#slideBgmRemoveBtn");
+  const sVol = $("#slideBgmVolume");
+  const sVolVal = $("#slideBgmVolumeVal");
+  const sLoop = $("#slideBgmLoop");
+  const sEnabled = $("#slideBgmEnabled");
+  const sMuteGlobal = $("#slideBgmMuteGlobal");
+  if (sName) {
+    if (hasSlide) {
+      sName.textContent = `${slideBgm.fileName || "slide-bgm.mp3"} (${formatBytes(slideBgm.size)})`;
+      sName.title = sName.textContent;
+      sName.classList.add("has-file");
+    } else {
+      sName.textContent = "선택된 MP3 파일 없음";
+      sName.title = "";
+      sName.classList.remove("has-file");
+    }
+  }
+  if (sControls) sControls.hidden = !hasSlide;
+  if (sRemove) sRemove.hidden = !hasSlide;
+  if (sPreview) {
+    const isPlayingS = bgmController.previewScope === "slide";
+    sPreview.disabled = !hasSlide;
+    sPreview.classList.toggle("is-playing", isPlayingS);
+    sPreview.textContent = isPlayingS ? "⏹ 정지" : "▶ 미리듣기";
+  }
+  if (hasSlide) {
+    const pct = Math.round(clamp(0, slideBgm.volume ?? 0.85, 1) * 100);
+    if (sVol && document.activeElement !== sVol) sVol.value = String(pct);
+    if (sVolVal) sVolVal.textContent = `${pct}%`;
+    if (sLoop) sLoop.checked = slideBgm.loop !== false;
+    if (sEnabled) sEnabled.checked = slideBgm.enabled !== false;
+  }
+  if (sMuteGlobal) {
+    sMuteGlobal.checked = Boolean(slideBgm?.muteGlobal);
+  }
+}
 
 function getSelectedPageIndices() {
   if (!state.selectedPageIndices || !(state.selectedPageIndices instanceof Set)) {
@@ -609,6 +1373,7 @@ function snapshot() {
     design: state.design,
     customPalette: state.customPalette,
     fixedOverlays: state.fixedOverlays,
+    bgm: state.bgm || null,
     pages: state.pages,
     currentPageIndex: state.currentPageIndex
   }));
@@ -623,12 +1388,14 @@ function undo() {
   state.design = restored.design;
   state.customPalette = restored.customPalette || null;
   state.fixedOverlays = restored.fixedOverlays || defaultFixedOverlays();
+  state.bgm = sanitizeBgmConfig(restored.bgm, false);
   state.pages = restored.pages;
   state.currentPageIndex = restored.currentPageIndex;
   state.selectedPageIndices = new Set([state.currentPageIndex]);
   state.pageSelectionAnchor = state.currentPageIndex;
   state.selectedIds.clear();
   state.guides = [];
+  bgmController.stopPreview();
   hideTextToolbar();
   render();
 }
@@ -3744,6 +4511,7 @@ function renderControls() {
   } else {
     hideTextToolbar();
   }
+  renderBgmControls();
 }
 
 let draggedPageIndex = null;
@@ -3959,7 +4727,14 @@ function renderPages() {
 
     const headerEl = document.createElement("div");
     headerEl.className = "page-item-header";
-    headerEl.innerHTML = `<span class="page-item-label">${labelText}</span><div><span class="page-hide-btn" title="${hideTitle}">${hideIcon}</span>${page.type === "content" ? '<span class="page-delete" title="페이지 삭제">×</span>' : ""}</div>`;
+    const hasSlideBgm = Boolean(page.bgm?.assetId && page.bgm?.enabled !== false);
+    const isSlideMutedGlobal = Boolean(!hasSlideBgm && page.bgm?.muteGlobal);
+    const bgmBadgeHtml = hasSlideBgm
+      ? `<span class="page-bgm-badge" title="슬라이드 배경음악: ${escapeHtml(page.bgm.fileName || "MP3")}">🎵</span>`
+      : isSlideMutedGlobal
+        ? `<span class="page-bgm-badge is-muted" title="이 슬라이드에서 전체 배경음악 일시 무음">🔇</span>`
+        : "";
+    headerEl.innerHTML = `<span class="page-item-label">${labelText}</span><div class="page-item-header-actions">${bgmBadgeHtml}<span class="page-hide-btn" title="${hideTitle}">${hideIcon}</span>${page.type === "content" ? '<span class="page-delete" title="페이지 삭제">×</span>' : ""}</div>`;
 
     itemEl.append(headerEl);
     itemEl.append(createPageThumbnailElement(page));
@@ -4249,6 +5024,7 @@ function renderStage() {
   if (document.fullscreenElement === stage || document.fullscreenElement === document.documentElement || isPresentMode) {
     updateFullscreenAnimState();
   }
+  renderPresentBgmOverlay();
   requestAnimationFrame(fitAllText);
 }
 
@@ -8688,15 +9464,38 @@ function sanitizePagesData(pages) {
       };
     }).filter(Boolean) : [];
 
-    return {
+    const cleanBgm = sanitizeBgmConfig(page.bgm, true);
+    const normalizedPage = {
       ...page,
       objects: cleanObjects
     };
+    if (cleanBgm) normalizedPage.bgm = cleanBgm;
+    else delete normalizedPage.bgm;
+    return normalizedPage;
   });
 }
 
 function serializeProject() {
   const cleanPages = sanitizePagesData(state.pages);
+  const cleanGlobalBgm = sanitizeBgmConfig(state.bgm, false);
+  const referencedIds = new Set();
+  if (cleanGlobalBgm?.assetId) referencedIds.add(cleanGlobalBgm.assetId);
+  cleanPages.forEach((p) => {
+    if (p?.bgm?.assetId) referencedIds.add(p.bgm.assetId);
+  });
+  const audioAssets = {};
+  referencedIds.forEach((id) => {
+    const entry = audioAssetStore.get(id);
+    if (entry && entry.dataUrl) {
+      audioAssets[id] = {
+        id: entry.id,
+        fileName: entry.fileName,
+        mimeType: entry.mimeType || "audio/mpeg",
+        size: entry.size,
+        dataUrl: entry.dataUrl
+      };
+    }
+  });
   return JSON.stringify({
     format: PROJECT_FORMAT,
     version: PROJECT_VERSION,
@@ -8705,6 +9504,8 @@ function serializeProject() {
       design: state.design,
       customPalette: state.customPalette,
       fixedOverlays: state.fixedOverlays,
+      bgm: cleanGlobalBgm,
+      audioAssets,
       pages: cleanPages,
       currentPageIndex: state.currentPageIndex
     }
@@ -8754,6 +9555,8 @@ function parseProject(text) {
     design: designName,
     customPalette: Array.isArray(presentation.customPalette) && presentation.customPalette.length === 3 ? presentation.customPalette : null,
     fixedOverlays: presentation.fixedOverlays ? { ...defaultFixedOverlays(), ...presentation.fixedOverlays } : defaultFixedOverlays(),
+    bgm: sanitizeBgmConfig(presentation.bgm, false),
+    audioAssets: presentation.audioAssets && typeof presentation.audioAssets === "object" ? presentation.audioAssets : {},
     pages: sanitizedPages,
     currentPageIndex: clamp(0, Number(presentation.currentPageIndex) || 0, sanitizedPages.length - 1)
   };
@@ -8783,9 +9586,15 @@ async function loadProjectFile(file, handle = null, serverMeta = null) {
     }
 
     const loaded = parseProject(text);
+    bgmController.stopAll();
+    clearAudioAssetStore();
+    Object.values(loaded.audioAssets || {}).forEach((asset) => {
+      registerAudioAsset(asset);
+    });
     state.design = loaded.design;
     state.customPalette = loaded.customPalette;
     state.fixedOverlays = loaded.fixedOverlays ? { ...defaultFixedOverlays(), ...loaded.fixedOverlays } : defaultFixedOverlays();
+    state.bgm = loaded.bgm || null;
     state.pages = loaded.pages;
     state.currentPageIndex = loaded.currentPageIndex;
     state.selectedPageIndices = new Set([state.currentPageIndex]);
@@ -9621,6 +10430,212 @@ $("#templateSectionToggle")?.addEventListener("click", () => {
   container.hidden = !nextExpanded;
 });
 
+// 배경음악 (BGM) 아코디언 및 컨트롤 이벤트 바인딩
+$("#bgmSectionToggle")?.addEventListener("click", () => {
+  const toggleBtn = $("#bgmSectionToggle");
+  const body = $("#bgmSectionBody");
+  if (!toggleBtn || !body) return;
+  const nextExpanded = toggleBtn.getAttribute("aria-expanded") !== "true";
+  toggleBtn.setAttribute("aria-expanded", String(nextExpanded));
+  body.hidden = !nextExpanded;
+});
+
+async function handleBgmFileSelection(scope, file) {
+  if (!file) return;
+  try {
+    await validateMp3File(file);
+    const prevCfg = scope === "slide" ? currentPage()?.bgm : state.bgm;
+    const projectedBytes = getTotalReferencedAudioBytes(prevCfg?.assetId || null) + file.size;
+    if (projectedBytes > MAX_TOTAL_BGM_BYTES) {
+      throw new Error(`프로젝트 내 MP3 합산 용량이 권장 한도(${formatBytes(MAX_TOTAL_BGM_BYTES)})를 초과합니다.`);
+    }
+    const dataUrl = await readFileAsDataUrl(file);
+    const assetId = `bgm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    registerAudioAsset({
+      id: assetId,
+      fileName: file.name,
+      mimeType: "audio/mpeg",
+      size: file.size,
+      dataUrl
+    });
+
+    snapshot();
+    if (scope === "slide") {
+      const page = currentPage();
+      if (!page) return;
+      page.bgm = {
+        assetId,
+        fileName: file.name,
+        size: file.size,
+        volume: page.bgm?.volume ?? 0.85,
+        loop: page.bgm?.loop !== false,
+        enabled: true,
+        muteGlobal: Boolean(page.bgm?.muteGlobal)
+      };
+      showSaveToast(`🎵 슬라이드 배경음악 추가: ${file.name}`);
+    } else {
+      state.bgm = {
+        assetId,
+        fileName: file.name,
+        size: file.size,
+        volume: state.bgm?.volume ?? 0.7,
+        loop: state.bgm?.loop !== false,
+        enabled: true
+      };
+      showSaveToast(`🎼 전체 배경음악 추가: ${file.name}`);
+    }
+
+    if (presenterWindowRef && !presenterWindowRef.closed) {
+      pushAudioAssetToPresenter(assetId);
+    }
+    bgmController.stopPreview();
+    render();
+  } catch (err) {
+    window.alert(`배경음악을 추가할 수 없습니다.\n${err.message}`);
+  }
+}
+
+$("#globalBgmUploadBtn")?.addEventListener("click", () => {
+  const input = $("#globalBgmInput");
+  if (input) {
+    input.value = "";
+    input.click();
+  }
+});
+$("#globalBgmInput")?.addEventListener("change", (e) => {
+  const file = e.target.files?.[0];
+  if (file) void handleBgmFileSelection("global", file);
+  e.target.value = "";
+});
+$("#globalBgmPreviewBtn")?.addEventListener("click", () => bgmController.togglePreview("global"));
+$("#globalBgmRemoveBtn")?.addEventListener("click", () => {
+  if (!state.bgm) return;
+  snapshot();
+  bgmController.stopPreview();
+  state.bgm = null;
+  render();
+  showSaveToast("🗑️ 전체 배경음악이 제거되었습니다.");
+});
+$("#globalBgmVolume")?.addEventListener("input", (e) => {
+  const pct = clamp(0, Number(e.target.value) || 0, 100);
+  const valEl = $("#globalBgmVolumeVal");
+  if (valEl) valEl.textContent = `${pct}%`;
+  if (state.bgm) {
+    state.bgm.volume = pct / 100;
+    if (bgmController.previewScope === "global" && bgmController.previewAudio) {
+      bgmController.previewAudio.volume = state.bgm.volume;
+    }
+  }
+});
+$("#globalBgmVolume")?.addEventListener("change", (e) => {
+  if (!state.bgm) return;
+  const pct = clamp(0, Number(e.target.value) || 0, 100);
+  snapshot();
+  state.bgm.volume = pct / 100;
+  render();
+});
+$("#globalBgmLoop")?.addEventListener("change", (e) => {
+  if (!state.bgm) return;
+  snapshot();
+  state.bgm.loop = Boolean(e.target.checked);
+  if (bgmController.previewScope === "global" && bgmController.previewAudio) {
+    bgmController.previewAudio.loop = state.bgm.loop;
+  }
+  render();
+});
+$("#globalBgmEnabled")?.addEventListener("change", (e) => {
+  if (!state.bgm) return;
+  snapshot();
+  state.bgm.enabled = Boolean(e.target.checked);
+  render();
+});
+
+$("#slideBgmUploadBtn")?.addEventListener("click", () => {
+  const input = $("#slideBgmInput");
+  if (input) {
+    input.value = "";
+    input.click();
+  }
+});
+$("#slideBgmInput")?.addEventListener("change", (e) => {
+  const file = e.target.files?.[0];
+  if (file) void handleBgmFileSelection("slide", file);
+  e.target.value = "";
+});
+$("#slideBgmPreviewBtn")?.addEventListener("click", () => bgmController.togglePreview("slide"));
+$("#slideBgmRemoveBtn")?.addEventListener("click", () => {
+  const page = currentPage();
+  if (!page?.bgm) return;
+  snapshot();
+  bgmController.stopPreview();
+  if (page.bgm.muteGlobal) {
+    page.bgm = { assetId: "", fileName: "", size: 0, volume: 0.85, loop: true, enabled: true, muteGlobal: true };
+  } else {
+    delete page.bgm;
+  }
+  render();
+  showSaveToast("🗑️ 현재 슬라이드 배경음악이 제거되었습니다.");
+});
+$("#slideBgmVolume")?.addEventListener("input", (e) => {
+  const page = currentPage();
+  const pct = clamp(0, Number(e.target.value) || 0, 100);
+  const valEl = $("#slideBgmVolumeVal");
+  if (valEl) valEl.textContent = `${pct}%`;
+  if (page?.bgm) {
+    page.bgm.volume = pct / 100;
+    if (bgmController.previewScope === "slide" && bgmController.previewAudio) {
+      bgmController.previewAudio.volume = page.bgm.volume;
+    }
+  }
+});
+$("#slideBgmVolume")?.addEventListener("change", (e) => {
+  const page = currentPage();
+  if (!page?.bgm) return;
+  const pct = clamp(0, Number(e.target.value) || 0, 100);
+  snapshot();
+  page.bgm.volume = pct / 100;
+  render();
+});
+$("#slideBgmLoop")?.addEventListener("change", (e) => {
+  const page = currentPage();
+  if (!page?.bgm) return;
+  snapshot();
+  page.bgm.loop = Boolean(e.target.checked);
+  if (bgmController.previewScope === "slide" && bgmController.previewAudio) {
+    bgmController.previewAudio.loop = page.bgm.loop;
+  }
+  render();
+});
+$("#slideBgmEnabled")?.addEventListener("change", (e) => {
+  const page = currentPage();
+  if (!page?.bgm) return;
+  snapshot();
+  page.bgm.enabled = Boolean(e.target.checked);
+  render();
+});
+$("#slideBgmMuteGlobal")?.addEventListener("change", (e) => {
+  const page = currentPage();
+  if (!page) return;
+  snapshot();
+  const checked = Boolean(e.target.checked);
+  if (checked) {
+    page.bgm = page.bgm
+      ? { ...page.bgm, muteGlobal: true }
+      : { assetId: "", fileName: "", size: 0, volume: 0.85, loop: true, enabled: true, muteGlobal: true };
+  } else if (page.bgm) {
+    if (page.bgm.assetId) {
+      page.bgm.muteGlobal = false;
+    } else {
+      delete page.bgm;
+    }
+  }
+  render();
+});
+
+$("#goHomeButton")?.addEventListener("click", () => {
+  bgmController.stopPreview();
+});
+
 const categoryToggles = [
   { toggle: "#catToggle_text", grid: "#catGrid_text" },
   { toggle: "#catToggle_card", grid: "#catGrid_card" },
@@ -10269,6 +11284,9 @@ function navigateFullscreenPage(direction) {
   state.guides = [];
   hideTextToolbar();
   render();
+  if (bgmController.isPresentationActive) {
+    bgmController.syncForPresentation();
+  }
   return true;
 }
 document.querySelectorAll(".theme-color-btn").forEach((btn) => {
@@ -10795,6 +11813,8 @@ function navigateFullscreenPrev() {
 }
 
 function openPresenterWindow() {
+  // 이중 창 발표 실행 시 편집 창의 미리듣기/오디오를 정지해 에코 방지
+  bgmController.stopAll();
   const screenW = window.screen?.availWidth || 1920;
   const screenH = window.screen?.availHeight || 1080;
   const features = `width=${screenW},height=${screenH},left=0,top=0,menubar=no,toolbar=no,location=no,status=no,resizable=yes`;
@@ -10836,6 +11856,7 @@ if (syncChannel) {
         state.design = data.design || state.design;
         state.customPalette = data.customPalette || null;
         state.fixedOverlays = data.fixedOverlays || defaultFixedOverlays();
+        state.bgm = sanitizeBgmConfig(data.bgm, false);
 
         // 이중창(발표) 모드에서 진행 중이거나 조작된 타이머 객체의 런타임 상태 보존
         const runningTimers = new Map();
@@ -10903,6 +11924,12 @@ if (syncChannel) {
         applyThemePalette();
         renderStage();
         updateFullscreenAnimState();
+        requestMissingAudioAssets();
+        if (!bgmController.isPresentationActive) {
+          bgmController.enterPresentation();
+        } else {
+          bgmController.syncForPresentation();
+        }
 
         // 복원된 타이머 중 실행 중(isRunning)인 것이 있다면 타이머 인터벌 재가동 보장
         let hasRunningTimer = false;
@@ -10918,12 +11945,23 @@ if (syncChannel) {
         if (hasRunningTimer) {
           ensureTimerTicker();
         }
+      } else if (data.action === "SYNC_AUDIO_ASSET") {
+        if (data.asset?.id && data.asset?.dataUrl) {
+          registerAudioAsset(data.asset);
+          requestedAudioAssetIds.delete(data.asset.id);
+          if (bgmController.isPresentationActive) {
+            bgmController.syncForPresentation();
+          }
+        }
       } else if (data.action === "SET_PAGE") {
         if (typeof data.pageIndex === "number" && data.pageIndex >= 0 && Array.isArray(state.pages) && data.pageIndex < state.pages.length) {
           state.currentPageIndex = data.pageIndex;
           fullscreenAnimStep = 0;
           renderStage();
           updateFullscreenAnimState();
+          if (bgmController.isPresentationActive) {
+            bgmController.syncForPresentation();
+          }
         }
       }
     } else {
@@ -10932,6 +11970,10 @@ if (syncChannel) {
       }
       if (data.action === "REQUEST_INITIAL_STATE") {
         broadcastState();
+      } else if (data.action === "REQUEST_AUDIO_ASSET") {
+        if (Array.isArray(data.assetIds)) {
+          data.assetIds.forEach((id) => pushAudioAssetToPresenter(id));
+        }
       } else if (data.action === "NAVIGATE_PAGE") {
         if (data.direction) {
           navigateFullscreenPage(data.direction);
@@ -11004,6 +12046,7 @@ if (isPresentMode) {
       state.design = window.opener.state.design || state.design;
       state.customPalette = window.opener.state.customPalette || null;
       state.fixedOverlays = window.opener.state.fixedOverlays || defaultFixedOverlays();
+      state.bgm = sanitizeBgmConfig(window.opener.state.bgm, false);
       state.pages = window.opener.state.pages;
       const targetIdx = !isNaN(pageFromUrl) ? pageFromUrl : (typeof window.opener.state.currentPageIndex === "number" ? window.opener.state.currentPageIndex : 0);
       state.currentPageIndex = Math.min(Math.max(0, targetIdx), state.pages.length - 1);
@@ -11011,6 +12054,8 @@ if (isPresentMode) {
       applyThemePalette();
       renderStage();
       isPresentPageInitialized = true;
+      requestMissingAudioAssets();
+      bgmController.enterPresentation();
     }
   } catch (e) {
     console.warn("Opener sync fallback:", e);
@@ -11043,9 +12088,12 @@ if (isPresentMode) {
   });
 
   stage?.addEventListener("click", (e) => {
-    if (e.target.closest(".timer-object-card, button, input, select, a, .html-content-wrapper, .html-card-object")) return;
+    if (e.target.closest(".timer-object-card, .bgm-present-control, button, input, select, a, .html-content-wrapper, .html-card-object")) return;
     navigateFullscreenNext();
   });
+
+  window.addEventListener("beforeunload", () => bgmController.exitPresentation());
+  window.addEventListener("pagehide", () => bgmController.exitPresentation());
 }
 
 stage?.addEventListener("input", () => {
@@ -11062,6 +12110,9 @@ document.addEventListener("fullscreenchange", () => {
     fullscreenAnimStep = 0;
     renderStage();
     updateFullscreenAnimState();
+    if (!isPresentMode) {
+      bgmController.enterPresentation();
+    }
   } else {
     stage.classList.remove("is-fullscreen");
     document.body.classList.remove("is-fullscreen");
@@ -11069,6 +12120,9 @@ document.addEventListener("fullscreenchange", () => {
     stage.querySelectorAll(".fullscreen-anim-hidden, .fullscreen-anim-visible").forEach((element) => {
       element.classList.remove("fullscreen-anim-hidden", "fullscreen-anim-visible");
     });
+    if (!isPresentMode) {
+      bgmController.exitPresentation();
+    }
     snapshot();
     updateRunningTimerDisplays();
     renderStage();
@@ -11078,7 +12132,7 @@ document.addEventListener("fullscreenchange", () => {
 stage.addEventListener("click", (event) => {
   const isFullscreen = document.fullscreenElement === stage || document.fullscreenElement === document.documentElement;
   if (isFullscreen || isPresentMode) {
-    if (event.target.closest(".timer-object-card, button, input, select, a, .html-content-wrapper, .html-card-object")) {
+    if (event.target.closest(".timer-object-card, .bgm-present-control, button, input, select, a, .html-content-wrapper, .html-card-object")) {
       return;
     }
     event.preventDefault();
@@ -12180,9 +13234,12 @@ function createAiContentPage(slide) {
 
 window.LocalPptApp = {
   startBlank(options = {}) {
+    bgmController.stopAll();
+    clearAudioAssetStore();
     state.design = options.design || "bauhaus";
     state.customPalette = options.customPalette || null;
     state.fixedOverlays = options.fixedOverlays || defaultFixedOverlays();
+    state.bgm = null;
     state.pages = [createCoverPage()];
     state.currentPageIndex = 0;
     state.selectedPageIndices = new Set([0]);
@@ -12202,12 +13259,15 @@ window.LocalPptApp = {
   openProjectPickerDialog,
   pickAndLoadProjectFile,
   applyAiPresentation(presentation, options = {}) {
+    bgmController.stopAll();
+    clearAudioAssetStore();
     const title = String(presentation?.title || "AI PRESENTATION").trim().slice(0, 90) || "AI PRESENTATION";
     const slides = Array.isArray(presentation?.slides) ? presentation.slides.slice(0, 30) : [];
     if (!slides.length) throw new Error("AI 응답에 만들 슬라이드가 없습니다.");
     state.design = options.design || "bauhaus";
     state.customPalette = options.customPalette || null;
     state.fixedOverlays = options.fixedOverlays || defaultFixedOverlays();
+    state.bgm = null;
     const cover = createCoverPage();
     cover.objects.find((object) => object.role === "cover-title").text = title;
     cover.objects.find((object) => object.role === "cover-subtitle").text = String(presentation?.subtitle || "AI가 생성한 프레젠테이션 초안").trim().slice(0, 160);

@@ -7,7 +7,7 @@
   <title>Local PPT 2</title>
   <link rel="preconnect" href="https://cdn.jsdelivr.net">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
-  <link rel="stylesheet" href="style.css?v=20261122-savefix1">
+  <link rel="stylesheet" href="style.css?v=20261224-bgm1">
 </head>
 
 <body data-design="bauhaus">
@@ -300,6 +300,91 @@
           </div>
           <p class="theme-signature-guide">현재 테마의 표지/디자인에 맞춘 대표 개체를 본문에 바로 추가합니다.</p>
           <div id="themeSignatureGrid" class="theme-signature-grid" role="group" aria-label="테마 시그니처 개체 목록"></div>
+        </div>
+      </section>
+
+      <section id="bgmSection" class="panel-section panel-section-accordion">
+        <button id="bgmSectionToggle" class="section-heading-accordion" type="button" aria-expanded="false"
+          aria-controls="bgmSectionBody">
+          <div class="section-heading-inner">
+            <span class="section-number">04</span>
+            <h2>배경음악 (BGM)</h2>
+            <span id="bgmStatusBadge" class="template-current-badge-inline bgm-status-badge">🔇 없음</span>
+          </div>
+          <span class="accordion-chevron" aria-hidden="true"></span>
+        </button>
+
+        <div id="bgmSectionBody" class="bgm-section-body" hidden>
+          <!-- 전체 PPT 배경음악 -->
+          <div class="bgm-card bgm-card-global">
+            <div class="bgm-card-header">
+              <strong>🎼 전체 PPT 배경음악</strong>
+              <span class="bgm-role-chip">기본</span>
+            </div>
+            <div id="globalBgmFileName" class="bgm-file-name">선택된 MP3 파일 없음</div>
+            <div class="bgm-actions">
+              <button id="globalBgmUploadBtn" class="button button-blue bgm-btn" type="button">📂 MP3 선택</button>
+              <button id="globalBgmPreviewBtn" class="button bgm-btn" type="button" disabled>▶ 미리듣기</button>
+              <button id="globalBgmRemoveBtn" class="button button-danger bgm-btn" type="button" hidden>🗑️ 제거</button>
+            </div>
+            <div id="globalBgmControls" class="bgm-controls" hidden>
+              <label class="bgm-volume-row">
+                <span>볼륨</span>
+                <input id="globalBgmVolume" type="range" min="0" max="100" step="1" value="70">
+                <span id="globalBgmVolumeVal" class="bgm-volume-val">70%</span>
+              </label>
+              <div class="bgm-checkbox-row">
+                <label class="bgm-checkbox-label">
+                  <input id="globalBgmLoop" type="checkbox" checked>
+                  <span>반복 재생</span>
+                </label>
+                <label class="bgm-checkbox-label">
+                  <input id="globalBgmEnabled" type="checkbox" checked>
+                  <span>활성화</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- 현재 슬라이드 배경음악 -->
+          <div class="bgm-card bgm-card-slide">
+            <div class="bgm-card-header">
+              <strong id="slideBgmHeading">🎵 현재 슬라이드 배경음악</strong>
+              <span class="bgm-role-chip is-priority">최우선</span>
+            </div>
+            <p class="guide bgm-priority-guide">전체 배경음악과 겹치면 이 슬라이드의 음악이 우선 재생됩니다.</p>
+            <div id="slideBgmFileName" class="bgm-file-name">선택된 MP3 파일 없음</div>
+            <div class="bgm-actions">
+              <button id="slideBgmUploadBtn" class="button button-blue bgm-btn" type="button">📂 MP3 선택</button>
+              <button id="slideBgmPreviewBtn" class="button bgm-btn" type="button" disabled>▶ 미리듣기</button>
+              <button id="slideBgmRemoveBtn" class="button button-danger bgm-btn" type="button" hidden>🗑️ 제거</button>
+            </div>
+            <div id="slideBgmControls" class="bgm-controls" hidden>
+              <label class="bgm-volume-row">
+                <span>볼륨</span>
+                <input id="slideBgmVolume" type="range" min="0" max="100" step="1" value="85">
+                <span id="slideBgmVolumeVal" class="bgm-volume-val">85%</span>
+              </label>
+              <div class="bgm-checkbox-row">
+                <label class="bgm-checkbox-label">
+                  <input id="slideBgmLoop" type="checkbox" checked>
+                  <span>반복 재생</span>
+                </label>
+                <label class="bgm-checkbox-label">
+                  <input id="slideBgmEnabled" type="checkbox" checked>
+                  <span>활성화</span>
+                </label>
+              </div>
+            </div>
+            <label class="bgm-checkbox-label bgm-mute-global-label">
+              <input id="slideBgmMuteGlobal" type="checkbox">
+              <span>이 슬라이드에서는 전체 배경음악 일시 무음</span>
+            </label>
+          </div>
+
+          <p class="guide bgm-footnote">💡 MP3 형식만 지원 · 편집 중에는 미리듣기, 발표(F / 이중 창) 시 자동 재생됩니다.</p>
+          <input id="globalBgmInput" type="file" accept=".mp3,audio/mpeg" hidden>
+          <input id="slideBgmInput" type="file" accept=".mp3,audio/mpeg" hidden>
         </div>
       </section>
 
@@ -1365,7 +1450,7 @@
   <script src="layouts/options.js?v=20261122-savefix1"></script>
   <script src="diagrams/options.js?v=20261122-savefix1"></script>
   <script src="charts/options.js?v=20261122-savefix1"></script>
-  <script src="app.js?v=20261122-savefix1"></script>
+  <script src="app.js?v=20261224-bgm1"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="ai-intake.js?v=20261122-savefix1"></script>
 </body>

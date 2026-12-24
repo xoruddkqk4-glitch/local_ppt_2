@@ -4,7 +4,7 @@ const path = require("path");
 const os = require("os");
 const { spawn } = require("child_process");
 const root = __dirname, port = Number(process.env.PORT) || 8765;
-const mime = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
+const mime = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".mp3": "audio/mpeg" };
 const send = (res, status, data) => { res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify(data)); };
 
 const defaultTxtsDir = fs.existsSync(path.join(root, "txts")) ? path.join(root, "txts") : root;
