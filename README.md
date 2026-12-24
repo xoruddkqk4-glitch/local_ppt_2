@@ -1345,3 +1345,23 @@ AI 생성은 OpenAI 또는 Anthropic API 키를 한 개 이상 입력해 슬라�
 - **검증 결과**:
   - `node --check server.js`: 통과 (`exit=0`).
   - `start-local-ppt.cmd` 내장 PowerShell 스크립트 3건 파서 검사(`System.Management.Automation.Language.Parser`): 오류 0건 (`PS_CHECK_TOTAL_COMMANDS=3 TOTAL_ERRORS=0`).
+
+## [2026-12-24 19:32] 업데이트 이력 (Commit ID: c223250)
+- **수정 내용**:
+  - `app.js`:
+    - **전체 화면 및 이중 창 발표 모드 애니메이션 초기 번쩍임·사라짐 현상 수정**:
+      - `isPresentationOrFullscreenActive()` 헬퍼를 추가해 전체 화면/이중 창/사전 진입(`is-fullscreen`) 상태를 일관되게 판별.
+      - `navigateFullscreenPage(direction, initialStep)`에서 `render()` 호출 **전에** `fullscreenAnimStep`을 먼저 `0`(다음 페이지) 또는 `getMaxAnimOrder()`(이전 페이지)로 확정하도록 순서를 교정하고, `navigateFullscreenNext()` / `navigateFullscreenPrev()`의 렌더 후 중복 리셋을 제거.
+      - `createObjectElement()`에서 발표/전체 화면 상태일 때 요소 생성 시점에 `fullscreen-anim-instant` + `fullscreen-anim-hidden`/`visible` 클래스를 즉시 부여하여 DOM 추가 직후 `opacity: 1` 번쩍임을 방지.
+      - `updateFullscreenAnimState({ immediate })` 분기를 도입하여 초기 진입·슬라이드 전환(`renderStage()`, `fullscreenchange`, `SYNC_STATE`, `SET_PAGE`) 시에는 무트랜지션으로 즉시 반영하고, 실제 애니메이션 단계 진행 시에만 `0.35s` 전환 효과가 동작하도록 분리.
+      - `#fullscreenButton` 클릭 시 `stage.requestFullscreen()` 호출 전에 `is-fullscreen` 클래스와 `fullscreenAnimStep = 0`, `updateFullscreenAnimState({ immediate: true })`를 사전 적용하고, 요청 거부 시 원상 복구하도록 보강.
+      - `renderStage()`에 `if (!page) return;` 안전 가드를 추가하여 `?mode=present` 새로고침 시 `SYNC_STATE` 수신 전 발생하던 예외를 방지하고, 전체 화면 해제 시 `.fullscreen-anim-instant` 클래스도 함께 제거.
+  - `style.css`:
+    - `.fullscreen-anim-instant { transition: none !important; }` 규칙 추가 및 `.connection`, `.timeline-curve` 애니메이션 가시성 규칙 통합.
+  - `index.html`:
+    - `style.css` / `app.js` 캐시 버스팅 쿼리를 `?v=20261224-animfix1`로 갱신.
+  - `txts/[00]영국영어발음.txt`:
+    - 작업 중 수정된 프로젝트 `.txt` 파일 함께 스테이징·커밋.
+- **검증 결과**:
+  - Scratchpad 브라우저 재현 검증을 통해 전체 화면(`#fullscreenButton`) 및 이중 창(`?mode=present`) 양쪽에서 버그 원인 확인 후 수정 적용.
+  - `node --check app.js`: 구문 및 정적 무결성 검증 통과 (`exit=0`).
