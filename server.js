@@ -4,6 +4,7 @@ const path = require("path");
 const os = require("os");
 const { spawn } = require("child_process");
 const root = __dirname, port = Number(process.env.PORT) || 8765;
+let activePort = port;
 const mime = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".mp3": "audio/mpeg" };
 const send = (res, status, data) => { res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify(data)); };
 
@@ -342,7 +343,7 @@ async function handleFsApi(req, res, reqPath) {
   }
   try {
     if (req.method === "GET" && reqPath === "/api/fs/status") {
-      return send(res, 200, { ok: process.platform === "win32", lastDir: loadRememberedDir() });
+      return send(res, 200, { ok: process.platform === "win32", app: "local-ppt-2", port: activePort, lastDir: loadRememberedDir() });
     }
     if (req.method === "POST" && reqPath === "/api/fs/open") {
       const body = await readJsonBody(req);
@@ -398,7 +399,7 @@ async function handleFsApi(req, res, reqPath) {
   }
 }
 
-http.createServer((req, res) => {
+const server = http.createServer((req, res) => {
   const reqPath = (req.url || "/").split("?")[0];
   if (reqPath.startsWith("/api/fs/")) {
     void handleFsApi(req, res, reqPath);
@@ -419,4 +420,27 @@ http.createServer((req, res) => {
     res.writeHead(200, headers);
     res.end(req.method === "HEAD" ? undefined : data);
   });
-}).listen(port, "127.0.0.1", () => console.log(`Local PPT is running at http://127.0.0.1:${port}`));
+});
+
+const MAX_PORT_ATTEMPTS = 20;
+
+function startListening(candidatePort, attempt = 0) {
+  activePort = candidatePort;
+  const onError = (err) => {
+    if (err && err.code === "EADDRINUSE" && attempt < MAX_PORT_ATTEMPTS) {
+      const nextPort = candidatePort + 1;
+      console.warn(`Port ${candidatePort} is already in use. Trying port ${nextPort}...`);
+      startListening(nextPort, attempt + 1);
+      return;
+    }
+    console.error(`Failed to start Local PPT server on port ${candidatePort}:`, err?.message || err);
+    process.exit(1);
+  };
+  server.once("error", onError);
+  server.listen(candidatePort, "127.0.0.1", () => {
+    server.removeListener("error", onError);
+    console.log(`Local PPT is running at http://127.0.0.1:${candidatePort}`);
+  });
+}
+
+startListening(port);
