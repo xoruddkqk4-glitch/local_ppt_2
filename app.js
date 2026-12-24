@@ -5009,6 +5009,7 @@ function renderStage() {
   updateFilePathDisplay();
   stage.innerHTML = "";
   const page = currentPage();
+  if (!page) return;
   if (page.type === "content" && !page.template) {
     stage.innerHTML = '<div class="empty-page"><strong>본문 템플릿을<br>선택하세요.</strong><p>왼쪽 패널에서 시작합니다.</p></div>';
     return;
@@ -5021,8 +5022,8 @@ function renderStage() {
   stage.classList.toggle("is-anim-mode", isAnimMode);
   const animBanner = $("#animModeBanner");
   if (animBanner) animBanner.hidden = !isAnimMode;
-  if (document.fullscreenElement === stage || document.fullscreenElement === document.documentElement || isPresentMode) {
-    updateFullscreenAnimState();
+  if (isPresentationOrFullscreenActive()) {
+    updateFullscreenAnimState({ immediate: true });
   }
   renderPresentBgmOverlay();
   requestAnimationFrame(fitAllText);
@@ -5811,6 +5812,16 @@ function createObjectElement(object) {
   element.dataset.objectId = object.id;
   element.dataset.role = object.role;
   applyObjectBox(element, object);
+
+  if (isPresentationOrFullscreenActive()) {
+    const { animIn, animOut } = getObjectAnim(object);
+    if (animIn || animOut) {
+      let isVisible = true;
+      if (animIn && fullscreenAnimStep < animIn) isVisible = false;
+      if (animOut && fullscreenAnimStep >= animOut) isVisible = false;
+      element.classList.add("fullscreen-anim-instant", isVisible ? "fullscreen-anim-visible" : "fullscreen-anim-hidden");
+    }
+  }
 
   if (object.shapeType || object.role === "shape-box") {
     const shapeType = object.shapeType || "rectangle";
@@ -11272,7 +11283,7 @@ function isTextInputTarget(target) {
   );
 }
 
-function navigateFullscreenPage(direction) {
+function navigateFullscreenPage(direction, initialStep = 0) {
   let nextIndex = state.currentPageIndex;
   while (true) {
     nextIndex += direction;
@@ -11280,6 +11291,13 @@ function navigateFullscreenPage(direction) {
     if (!state.pages[nextIndex]?.hidden) break;
   }
   state.currentPageIndex = nextIndex;
+  if (initialStep === "max") {
+    fullscreenAnimStep = getMaxAnimOrder(state.pages[nextIndex]);
+  } else if (typeof initialStep === "number") {
+    fullscreenAnimStep = initialStep;
+  } else {
+    fullscreenAnimStep = 0;
+  }
   state.selectedIds.clear();
   state.guides = [];
   hideTextToolbar();
@@ -11725,10 +11743,18 @@ function getMaxAnimOrder(page = currentPage()) {
   return max;
 }
 
-function updateFullscreenAnimState() {
-  const isFullscreen = document.fullscreenElement === stage || document.fullscreenElement === document.documentElement;
-  const isFullscreenOrPresent = isFullscreen || isPresentMode;
-  if (!isFullscreenOrPresent) return;
+function isPresentationOrFullscreenActive() {
+  return Boolean(
+    isPresentMode ||
+    document.fullscreenElement === stage ||
+    document.fullscreenElement === document.documentElement ||
+    stage?.classList.contains("is-fullscreen") ||
+    document.body.classList.contains("is-fullscreen")
+  );
+}
+
+function updateFullscreenAnimState({ immediate = false } = {}) {
+  if (!isPresentationOrFullscreenActive()) return;
   const page = currentPage();
   if (!page || !Array.isArray(page.objects)) return;
 
@@ -11745,6 +11771,12 @@ function updateFullscreenAnimState() {
         isVisible = false;
       }
 
+      if (immediate) {
+        element.classList.add("fullscreen-anim-instant");
+      } else {
+        element.classList.remove("fullscreen-anim-instant");
+      }
+
       if (isVisible) {
         element.classList.add("fullscreen-anim-visible");
         element.classList.remove("fullscreen-anim-hidden");
@@ -11753,7 +11785,7 @@ function updateFullscreenAnimState() {
         element.classList.remove("fullscreen-anim-visible");
       }
     } else {
-      element.classList.remove("fullscreen-anim-hidden", "fullscreen-anim-visible");
+      element.classList.remove("fullscreen-anim-hidden", "fullscreen-anim-visible", "fullscreen-anim-instant");
     }
   });
 
@@ -11767,6 +11799,12 @@ function updateFullscreenAnimState() {
       let isVisible = true;
       if (hasIn && fullscreenAnimStep < animIn) isVisible = false;
       if (hasOut && fullscreenAnimStep >= animOut) isVisible = false;
+
+      if (immediate) {
+        element.classList.add("fullscreen-anim-instant");
+      } else {
+        element.classList.remove("fullscreen-anim-instant");
+      }
 
       if (isVisible) {
         element.classList.add("fullscreen-anim-visible");
@@ -11783,14 +11821,12 @@ function navigateFullscreenNext() {
   const maxOrder = getMaxAnimOrder();
   if (fullscreenAnimStep < maxOrder) {
     fullscreenAnimStep += 1;
-    updateFullscreenAnimState();
+    updateFullscreenAnimState({ immediate: false });
     broadcastState();
     return true;
   }
-  const moved = navigateFullscreenPage(1);
+  const moved = navigateFullscreenPage(1, 0);
   if (moved) {
-    fullscreenAnimStep = 0;
-    updateFullscreenAnimState();
     broadcastState();
   }
   return moved;
@@ -11799,14 +11835,12 @@ function navigateFullscreenNext() {
 function navigateFullscreenPrev() {
   if (fullscreenAnimStep > 0) {
     fullscreenAnimStep -= 1;
-    updateFullscreenAnimState();
+    updateFullscreenAnimState({ immediate: false });
     broadcastState();
     return true;
   }
-  const moved = navigateFullscreenPage(-1);
+  const moved = navigateFullscreenPage(-1, "max");
   if (moved) {
-    fullscreenAnimStep = getMaxAnimOrder();
-    updateFullscreenAnimState();
     broadcastState();
   }
   return moved;
@@ -11837,8 +11871,25 @@ function openPresenterWindow() {
 $("#presenterWindowButton")?.addEventListener("click", openPresenterWindow);
 
 $("#fullscreenButton").addEventListener("click", () => {
-  if (document.fullscreenElement) document.exitFullscreen();
-  else stage.requestFullscreen();
+  if (document.fullscreenElement) {
+    document.exitFullscreen();
+    return;
+  }
+  // 전체 화면 확장 직후 편집 화면의 개체가 1~2프레임 번쩍이며 사라지지 않도록 사전 즉시 숨김 적용
+  fullscreenAnimStep = 0;
+  stage.classList.add("is-fullscreen");
+  document.body.classList.add("is-fullscreen");
+  updateFullscreenAnimState({ immediate: true });
+  const req = stage.requestFullscreen?.();
+  if (req && typeof req.catch === "function") {
+    req.catch(() => {
+      stage.classList.remove("is-fullscreen");
+      document.body.classList.remove("is-fullscreen");
+      stage.querySelectorAll(".fullscreen-anim-hidden, .fullscreen-anim-visible, .fullscreen-anim-instant").forEach((element) => {
+        element.classList.remove("fullscreen-anim-hidden", "fullscreen-anim-visible", "fullscreen-anim-instant");
+      });
+    });
+  }
 });
 
 let isPresentPageInitialized = false;
@@ -11923,7 +11974,6 @@ if (syncChannel) {
         document.body.dataset.design = state.design;
         applyThemePalette();
         renderStage();
-        updateFullscreenAnimState();
         requestMissingAudioAssets();
         if (!bgmController.isPresentationActive) {
           bgmController.enterPresentation();
@@ -11958,7 +12008,6 @@ if (syncChannel) {
           state.currentPageIndex = data.pageIndex;
           fullscreenAnimStep = 0;
           renderStage();
-          updateFullscreenAnimState();
           if (bgmController.isPresentationActive) {
             bgmController.syncForPresentation();
           }
@@ -12109,7 +12158,6 @@ document.addEventListener("fullscreenchange", () => {
     document.body.classList.add("is-fullscreen");
     fullscreenAnimStep = 0;
     renderStage();
-    updateFullscreenAnimState();
     if (!isPresentMode) {
       bgmController.enterPresentation();
     }
@@ -12117,8 +12165,8 @@ document.addEventListener("fullscreenchange", () => {
     stage.classList.remove("is-fullscreen");
     document.body.classList.remove("is-fullscreen");
     fullscreenAnimStep = 0;
-    stage.querySelectorAll(".fullscreen-anim-hidden, .fullscreen-anim-visible").forEach((element) => {
-      element.classList.remove("fullscreen-anim-hidden", "fullscreen-anim-visible");
+    stage.querySelectorAll(".fullscreen-anim-hidden, .fullscreen-anim-visible, .fullscreen-anim-instant").forEach((element) => {
+      element.classList.remove("fullscreen-anim-hidden", "fullscreen-anim-visible", "fullscreen-anim-instant");
     });
     if (!isPresentMode) {
       bgmController.exitPresentation();

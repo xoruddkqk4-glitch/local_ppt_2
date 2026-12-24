@@ -1769,8 +1769,17 @@ body[data-design="tactile-minimal"] .resize-handle { width:13px; height:13px; ri
 .anim-badge { position:relative; display:inline-flex; align-items:center; justify-content:center; min-width:22px; height:22px; padding:0 6px; border:2px solid var(--ink); border-radius:11px; background:var(--blue); color:#fff; font-size:11px; font-weight:950; letter-spacing:-.02em; box-shadow:2px 2px 0 var(--ink); pointer-events:none; }
 .anim-badge.is-out { background:#e11d48 !important; }
 .presentation-stage:fullscreen .anim-badge, body.is-present-mode .anim-badge { display:none !important; }
-.canvas-object.fullscreen-anim-hidden { opacity:0 !important; transform:translateY(20px) rotate(var(--object-rotation, 0deg)) !important; pointer-events:none !important; transition:opacity .35s cubic-bezier(.16,1,.3,1), transform .35s cubic-bezier(.16,1,.3,1); }
-.canvas-object.fullscreen-anim-visible { opacity:1 !important; transform:translateY(0) rotate(var(--object-rotation, 0deg)) !important; transition:opacity .35s cubic-bezier(.16,1,.3,1), transform .35s cubic-bezier(.16,1,.3,1); }
+.canvas-object.fullscreen-anim-hidden,
+.connection.fullscreen-anim-hidden,
+.timeline-curve.fullscreen-anim-hidden { opacity:0 !important; pointer-events:none !important; transition:opacity .35s cubic-bezier(.16,1,.3,1), transform .35s cubic-bezier(.16,1,.3,1); }
+.canvas-object.fullscreen-anim-hidden { transform:translateY(20px) rotate(var(--object-rotation, 0deg)) !important; }
+.canvas-object.fullscreen-anim-visible,
+.connection.fullscreen-anim-visible,
+.timeline-curve.fullscreen-anim-visible { opacity:1 !important; transition:opacity .35s cubic-bezier(.16,1,.3,1), transform .35s cubic-bezier(.16,1,.3,1); }
+.canvas-object.fullscreen-anim-visible { transform:translateY(0) rotate(var(--object-rotation, 0deg)) !important; }
+.canvas-object.fullscreen-anim-instant,
+.connection.fullscreen-anim-instant,
+.timeline-curve.fullscreen-anim-instant { transition:none !important; }
 
 .anim-guide-box { margin-top:14px; padding:10px; border:2px dashed var(--blue); background:#f4f7ff; }
 .anim-mode-btn { width:100%; font-size:12px; font-weight:900; }
