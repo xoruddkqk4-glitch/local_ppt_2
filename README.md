@@ -1335,3 +1335,13 @@ AI 생성은 OpenAI 또는 Anthropic API 키를 한 개 이상 입력해 슬라�
     - 작업 중 추가된 프로젝트 `.txt` 파일 함께 스테이징·커밋.
 - **검증 결과**:
   - `node --check app.js; node --check server.js`: 구문 및 정적 무결성 검증 100% 통과 (Exit code: 0).
+
+## [2026-12-24 18:44] 업데이트 이력 (Commit ID: d90cdb3)
+- **수정 내용**:
+  - `server.js`:
+    - **자동 빈 포트 폴백 구현 (`activePort`, `startListening`)**: 기본 포트 `8765`가 이미 점유(`EADDRINUSE`)되어 있을 경우 최대 20회(`+1`씩, `8765`~`8785`) 다음 빈 포트를 자동 탐색해 바인딩하도록 개선하고, `GET /api/fs/status` 응답에 `app: "local-ppt-2"` 및 `port: activePort`를 추가.
+  - `start-local-ppt.cmd`:
+    - **포트 범위(`8765`~`8785`) 자동 스캔 및 런처 개선 (`:find_running_server`, `:find_free_port`, `:stop_legacy_server`)**: `Antigravity IDE.exe` 등 타 프로세스가 `8765` 포트를 점유 중인 환경에서도 다른 프로세스를 건드리지 않고 기존 Local PPT 2 서버를 감지·재사용하거나 첫 빈 포트로 새 서버를 기동한 뒤 실제 활성 포트 URL(`http://127.0.0.1:<ACTIVE_PORT>/`)로 브라우저를 자동 실행하도록 개선.
+- **검증 결과**:
+  - `node --check server.js`: 통과 (`exit=0`).
+  - `start-local-ppt.cmd` 내장 PowerShell 스크립트 3건 파서 검사(`System.Management.Automation.Language.Parser`): 오류 0건 (`PS_CHECK_TOTAL_COMMANDS=3 TOTAL_ERRORS=0`).
