@@ -6000,3 +6000,326 @@ body.is-present-mode .presentation-stage .bgm-present-control {
   cursor: pointer;
   accent-color: #60a5fa;
 }
+
+/* ==========================================================================
+   Presentation Mode Spotlight Magnifier (Z + Ctrl+Wheel) & Live Text (T)
+   ========================================================================== */
+#presentationStage.is-present-zoom {
+  cursor: zoom-in !important;
+}
+
+.present-magnifier-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 9600;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.present-magnifier-dim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.64);
+  z-index: 1;
+  pointer-events: none;
+}
+
+.present-magnifier-lens {
+  position: absolute;
+  z-index: 2;
+  border-radius: 50%;
+  overflow: hidden;
+  pointer-events: none;
+  background-color: var(--slide-bg, var(--paper, #ffffff));
+  border: 4px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 0 0 2px rgba(250, 204, 21, 0.9),
+    0 0 42px rgba(255, 255, 255, 0.28),
+    0 20px 56px rgba(0, 0, 0, 0.72);
+  box-sizing: border-box;
+  will-change: left, top, width, height;
+}
+
+.present-magnifier-lens.is-pinned {
+  border-color: #facc15;
+  box-shadow:
+    0 0 0 3px rgba(255, 255, 255, 0.92),
+    0 0 48px rgba(250, 204, 21, 0.48),
+    0 20px 56px rgba(0, 0, 0, 0.78);
+}
+
+.present-magnifier-stage-clone {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  max-width: none !important;
+  max-height: none !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  transform-origin: 0 0 !important;
+  pointer-events: none !important;
+  overflow: hidden !important;
+  will-change: transform;
+}
+
+.present-magnifier-stage-clone .present-text-toolbar {
+  display: none !important;
+}
+
+.present-zoom-hud {
+  position: absolute;
+  top: 18px;
+  right: 20px;
+  z-index: 9800;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.9);
+  color: #ffffff;
+  font-family: Pretendard, system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  border: 2px solid rgba(250, 204, 21, 0.92);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+  user-select: none;
+}
+
+.present-zoom-hud-scale {
+  color: #fde047;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.present-zoom-hud-pin {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #facc15;
+  color: #0f172a;
+  font-size: 10.5px;
+  font-weight: 900;
+}
+
+.present-zoom-hud-pin[hidden] {
+  display: none !important;
+}
+
+.present-zoom-hud-hint {
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.present-zoom-hud-close {
+  border: none;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.present-zoom-hud-close:hover {
+  background: rgba(239, 68, 68, 0.85);
+}
+
+/* Presentation Live Text Overlay Layer (T) */
+.present-text-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 9500;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.present-text-note {
+  position: absolute;
+  pointer-events: auto;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: calc(220px * var(--stage-scale, 1));
+  max-width: calc(960px * var(--stage-scale, 1));
+  border-radius: calc(14px * var(--stage-scale, 1));
+  padding: calc(12px * var(--stage-scale, 1)) calc(18px * var(--stage-scale, 1));
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  box-sizing: border-box;
+  transition: box-shadow 0.15s ease, border-color 0.15s ease;
+  cursor: text;
+}
+
+.present-text-note.theme-dark {
+  background: rgba(15, 23, 42, 0.92);
+  color: #ffffff;
+  border: max(3px, calc(3.5px * var(--stage-scale, 1))) solid #facc15;
+}
+
+.present-text-note.theme-yellow {
+  background: rgba(254, 240, 138, 0.96);
+  color: #0f172a;
+  border: max(3px, calc(3.5px * var(--stage-scale, 1))) solid #0f172a;
+}
+
+.present-text-note.theme-light {
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
+  border: max(3px, calc(3.5px * var(--stage-scale, 1))) solid #2563eb;
+}
+
+.present-text-note.is-editing {
+  box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.42), 0 18px 44px rgba(0, 0, 0, 0.55);
+}
+
+.present-text-toolbar {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  white-space: nowrap;
+  z-index: 2;
+}
+
+.present-text-note.is-editing .present-text-toolbar,
+.present-text-note:hover .present-text-toolbar {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.present-text-drag-handle {
+  border: none;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: grab;
+  user-select: none;
+}
+
+.present-text-drag-handle:active {
+  cursor: grabbing;
+}
+
+.present-text-tool-btn {
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  line-height: 1.1;
+}
+
+.present-text-tool-btn:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.present-text-tool-btn.is-delete:hover {
+  background: #ef4444;
+  border-color: #ef4444;
+}
+
+.present-theme-dot {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.7);
+}
+
+.present-theme-dot.dot-dark {
+  background: #0f172a;
+}
+
+.present-theme-dot.dot-yellow {
+  background: #fef08a;
+}
+
+.present-theme-dot.dot-light {
+  background: #ffffff;
+}
+
+.present-theme-dot.is-active {
+  box-shadow: 0 0 0 2px #38bdf8;
+}
+
+.present-text-grow-wrap {
+  display: grid;
+  width: 100%;
+}
+
+.present-text-grow-wrap::after,
+.present-text-input {
+  grid-area: 1 / 1 / 2 / 2;
+  font-family: Pretendard, system-ui, -apple-system, sans-serif;
+  font-size: calc(var(--present-note-font-size, 44px) * var(--stage-scale, 1));
+  font-weight: 900;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  padding: 0;
+  margin: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  min-width: calc(180px * var(--stage-scale, 1));
+  max-width: calc(920px * var(--stage-scale, 1));
+  box-sizing: border-box;
+}
+
+.present-text-grow-wrap::after {
+  content: attr(data-replicated-value) " ";
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.present-text-input {
+  resize: none;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  caret-color: #facc15;
+}
+
+.present-text-note.theme-yellow .present-text-input,
+.present-text-note.theme-light .present-text-input {
+  caret-color: #2563eb;
+}
+
+.present-text-input::placeholder {
+  color: currentColor;
+  opacity: 0.45;
+}

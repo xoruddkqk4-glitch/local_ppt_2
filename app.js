@@ -5007,6 +5007,25 @@ function renderStage() {
   setupStageFileDrop();
   updateStageScale();
   updateFilePathDisplay();
+
+  const isPresentingNow = isPresentationOrFullscreenActive();
+  let preservedTextLayer = null;
+  let preservedFocusInfo = null;
+  if (isPresentingNow && presentTextState.pageIndex === state.currentPageIndex && presentTextState.notes.length > 0) {
+    const existingLayer = stage.querySelector("#presentTextLayer");
+    if (existingLayer) {
+      const activeEl = document.activeElement;
+      if (activeEl && existingLayer.contains(activeEl) && activeEl.classList?.contains("present-text-input")) {
+        preservedFocusInfo = {
+          noteId: activeEl.closest(".present-text-note")?.dataset?.noteId || null,
+          selectionStart: activeEl.selectionStart,
+          selectionEnd: activeEl.selectionEnd
+        };
+      }
+      preservedTextLayer = existingLayer;
+    }
+  }
+
   stage.innerHTML = "";
   const page = currentPage();
   if (!page) return;
@@ -5022,10 +5041,39 @@ function renderStage() {
   stage.classList.toggle("is-anim-mode", isAnimMode);
   const animBanner = $("#animModeBanner");
   if (animBanner) animBanner.hidden = !isAnimMode;
-  if (isPresentationOrFullscreenActive()) {
+  if (isPresentingNow) {
     updateFullscreenAnimState({ immediate: true });
   }
   renderPresentBgmOverlay();
+  if (isPresentingNow) {
+    if (presentTextState.pageIndex !== state.currentPageIndex) {
+      clearPresentTextNotes();
+    } else if (preservedTextLayer) {
+      stage.append(preservedTextLayer);
+      if (preservedFocusInfo?.noteId) {
+        const inputToFocus = preservedTextLayer.querySelector(`.present-text-note[data-note-id="${preservedFocusInfo.noteId}"] .present-text-input`);
+        if (inputToFocus) {
+          inputToFocus.focus({ preventScroll: true });
+          try {
+            if (typeof preservedFocusInfo.selectionStart === "number" && typeof preservedFocusInfo.selectionEnd === "number") {
+              inputToFocus.setSelectionRange(preservedFocusInfo.selectionStart, preservedFocusInfo.selectionEnd);
+            }
+          } catch (e) {}
+        }
+      }
+    } else {
+      renderPresentTextLayer();
+    }
+    if (presentZoomState.active) {
+      renderPresentMagnifierOverlay();
+      rebuildPresentMagnifierClone();
+      updatePresentMagnifierPosition();
+    }
+    renderPresentZoomHud();
+  } else {
+    clearPresentTextNotes();
+    resetPresentZoom();
+  }
   requestAnimationFrame(fitAllText);
 }
 
@@ -8690,7 +8738,7 @@ function blurActiveFormControl() {
 
 function beginDrag(event, object) {
   commitActiveTextEditing();
-  if (event.button !== 0 || event.target.classList.contains("resize-handle") || event.target.classList.contains("rotate-handle") || event.target.closest(".rotate-handle") || isTextInputTarget(event.target) || document.fullscreenElement) return;
+  if (event.button !== 0 || event.target.classList.contains("resize-handle") || event.target.classList.contains("rotate-handle") || event.target.closest(".rotate-handle") || isTextInputTarget(event.target) || document.fullscreenElement || isPresentMode) return;
   event.preventDefault();
   blurActiveFormControl();
   hideTextToolbar();
@@ -11291,6 +11339,8 @@ function navigateFullscreenPage(direction, initialStep = 0) {
     if (!state.pages[nextIndex]?.hidden) break;
   }
   state.currentPageIndex = nextIndex;
+  clearPresentTextNotes();
+  resetPresentZoom();
   if (initialStep === "max") {
     fullscreenAnimStep = getMaxAnimOrder(state.pages[nextIndex]);
   } else if (typeof initialStep === "number") {
@@ -11753,6 +11803,541 @@ function isPresentationOrFullscreenActive() {
   );
 }
 
+/* ==========================================================================
+   Presentation Mode Spotlight Magnifier (Z + Ctrl+Wheel) & Live Text (T)
+   ========================================================================== */
+const presentZoomState = {
+  active: false,
+  pinned: false,
+  scale: 2.0,
+  minScale: 1.3,
+  maxScale: 4.5,
+  step: 0.2,
+  focusX: null,
+  focusY: null,
+  lastClientX: null,
+  lastClientY: null
+};
+
+const presentTextState = {
+  pageIndex: null,
+  notes: [],
+  activeNoteId: null,
+  suppressNextStageClickUntil: 0
+};
+
+function resetLayoutScrollPositions() {
+  if (window.scrollX !== 0 || window.scrollY !== 0) {
+    window.scrollTo(0, 0);
+  }
+  const selectors = [".workspace", ".stage-panel", ".stage-canvas-row", ".stage-canvas-wrapper", "#presentationStage"];
+  if (document.documentElement) {
+    document.documentElement.scrollTop = 0;
+    document.documentElement.scrollLeft = 0;
+  }
+  if (document.body) {
+    document.body.scrollTop = 0;
+    document.body.scrollLeft = 0;
+  }
+  selectors.forEach((sel) => {
+    const el = document.querySelector(sel);
+    if (el) {
+      el.scrollTop = 0;
+      el.scrollLeft = 0;
+    }
+  });
+}
+
+function getBasePresentationStageRect() {
+  if (stage) {
+    const r = stage.getBoundingClientRect();
+    if (r.width > 10 && r.height > 10) {
+      return { left: r.left, top: r.top, width: r.width, height: r.height };
+    }
+  }
+  const winW = window.innerWidth || 1200;
+  const winH = window.innerHeight || 675;
+  const ratio = 16 / 9;
+  const width = Math.min(winW, winH * ratio);
+  const height = Math.min(winH, winW / ratio);
+  return {
+    left: (winW - width) / 2,
+    top: (winH - height) / 2,
+    width: width || 1,
+    height: height || 1
+  };
+}
+
+function clientToStageNormalized(clientX, clientY) {
+  const rect = getBasePresentationStageRect();
+  const nx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  const ny = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+  return { nx, ny };
+}
+
+function clientToStageLocal(clientX, clientY) {
+  const rect = getBasePresentationStageRect();
+  const x = Math.max(0, Math.min(rect.width, clientX - rect.left));
+  const y = Math.max(0, Math.min(rect.height, clientY - rect.top));
+  return { x, y, width: rect.width, height: rect.height };
+}
+
+function getMagnifierLensDiameter(stageW, stageH, scale) {
+  const minDim = Math.min(stageW, stageH);
+  const factor = Math.min(0.62, Math.max(0.32, 0.34 + (scale - 1.3) * 0.08));
+  return Math.round(minDim * factor);
+}
+
+function renderPresentMagnifierOverlay() {
+  if (!stage) return null;
+  let overlay = stage.querySelector("#presentMagnifierOverlay");
+  if (!isPresentationOrFullscreenActive() || !presentZoomState.active) {
+    if (overlay) overlay.remove();
+    return null;
+  }
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.id = "presentMagnifierOverlay";
+    overlay.className = "present-magnifier-overlay";
+    overlay.innerHTML = `<div class="present-magnifier-dim"></div><div id="presentMagnifierLens" class="present-magnifier-lens"></div>`;
+    stage.append(overlay);
+  }
+  return overlay;
+}
+
+function rebuildPresentMagnifierClone() {
+  if (!stage || !presentZoomState.active || !isPresentationOrFullscreenActive()) return;
+  const overlay = renderPresentMagnifierOverlay();
+  const lens = overlay?.querySelector("#presentMagnifierLens");
+  if (!lens) return;
+
+  const rect = getBasePresentationStageRect();
+  const clone = document.createElement("div");
+  clone.className = "presentation-stage is-fullscreen present-magnifier-stage-clone";
+  clone.style.width = `${rect.width}px`;
+  clone.style.height = `${rect.height}px`;
+  clone.style.setProperty("--stage-scale", stage.style.getPropertyValue("--stage-scale") || String(rect.width / 1200));
+  clone.style.setProperty("--stage-width", `${rect.width}px`);
+
+  const skipIds = new Set(["presentMagnifierOverlay", "presentZoomHud", "bgmPresentControl"]);
+  const sourceTextareas = [];
+  const clonedTextareas = [];
+
+  Array.from(stage.childNodes).forEach((node) => {
+    if (node.nodeType === 1 && skipIds.has(node.id)) return;
+    if (node.nodeType === 1) {
+      node.querySelectorAll("textarea").forEach((ta) => sourceTextareas.push(ta));
+    }
+    const nodeClone = node.cloneNode(true);
+    if (nodeClone.nodeType === 1) {
+      if (nodeClone.id) nodeClone.removeAttribute("id");
+      nodeClone.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+      nodeClone.querySelectorAll("textarea").forEach((ta) => clonedTextareas.push(ta));
+    }
+    clone.append(nodeClone);
+  });
+
+  clonedTextareas.forEach((ta, i) => {
+    if (sourceTextareas[i]) {
+      ta.value = sourceTextareas[i].value;
+      ta.textContent = sourceTextareas[i].value;
+    }
+  });
+
+  lens.innerHTML = "";
+  lens.append(clone);
+  updatePresentMagnifierPosition();
+}
+
+function updatePresentMagnifierPosition() {
+  if (!stage || !presentZoomState.active || !isPresentationOrFullscreenActive()) return;
+  const overlay = stage.querySelector("#presentMagnifierOverlay");
+  const lens = overlay?.querySelector("#presentMagnifierLens");
+  const clone = lens?.querySelector(".present-magnifier-stage-clone");
+  if (!lens) return;
+
+  const rect = getBasePresentationStageRect();
+  const s = presentZoomState.scale || 2.0;
+  const mx = typeof presentZoomState.focusX === "number" ? Math.max(0, Math.min(rect.width, presentZoomState.focusX)) : rect.width / 2;
+  const my = typeof presentZoomState.focusY === "number" ? Math.max(0, Math.min(rect.height, presentZoomState.focusY)) : rect.height / 2;
+  const d = getMagnifierLensDiameter(rect.width, rect.height, s);
+  const r = d / 2;
+
+  lens.classList.toggle("is-pinned", Boolean(presentZoomState.pinned));
+  lens.style.width = `${d}px`;
+  lens.style.height = `${d}px`;
+  lens.style.left = `${mx - r}px`;
+  lens.style.top = `${my - r}px`;
+
+  if (clone) {
+    clone.style.width = `${rect.width}px`;
+    clone.style.height = `${rect.height}px`;
+    clone.style.setProperty("--stage-scale", stage.style.getPropertyValue("--stage-scale") || String(rect.width / 1200));
+    clone.style.setProperty("--stage-width", `${rect.width}px`);
+    clone.style.transform = `translate3d(${r - mx * s}px, ${r - my * s}px, 0) scale(${s})`;
+  }
+
+  updatePresentZoomHud();
+}
+
+function updatePresentZoomHud() {
+  const hud = stage?.querySelector("#presentZoomHud");
+  if (!hud || !presentZoomState.active) return;
+  const scaleEl = hud.querySelector(".present-zoom-hud-scale");
+  if (scaleEl) scaleEl.textContent = `🔍 ${(presentZoomState.scale || 2.0).toFixed(1)}×`;
+  const pinEl = hud.querySelector(".present-zoom-hud-pin");
+  if (pinEl) pinEl.hidden = !presentZoomState.pinned;
+}
+
+function renderPresentZoomHud() {
+  if (!stage) return;
+  const existing = stage.querySelector("#presentZoomHud");
+  if (!isPresentationOrFullscreenActive() || !presentZoomState.active) {
+    if (existing) existing.remove();
+    return;
+  }
+  let hud = existing;
+  if (!hud) {
+    hud = document.createElement("div");
+    hud.id = "presentZoomHud";
+    hud.className = "present-zoom-hud";
+    hud.innerHTML = `<span class="present-zoom-hud-scale"></span><span class="present-zoom-hud-pin" hidden>📌 고정</span><span class="present-zoom-hud-hint">Ctrl+휠 크기 · 클릭 고정 · Z/Esc 해제</span><button type="button" class="present-zoom-hud-close" title="돋보기 해제 (Z / Esc)">✕</button>`;
+    hud.addEventListener("click", (e) => e.stopPropagation());
+    hud.addEventListener("pointerdown", (e) => e.stopPropagation());
+    hud.querySelector(".present-zoom-hud-close")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      resetPresentZoom();
+    });
+    stage.append(hud);
+  }
+  updatePresentZoomHud();
+}
+
+function resetPresentZoom() {
+  presentZoomState.active = false;
+  presentZoomState.pinned = false;
+  if (stage) {
+    stage.classList.remove("is-present-zoom");
+    const overlay = stage.querySelector("#presentMagnifierOverlay");
+    if (overlay) overlay.remove();
+    const hud = stage.querySelector("#presentZoomHud");
+    if (hud) hud.remove();
+  }
+}
+
+function togglePresentZoom(forceState) {
+  if (!isPresentationOrFullscreenActive()) return false;
+  const nextActive = typeof forceState === "boolean" ? forceState : !presentZoomState.active;
+  if (nextActive) {
+    const rect = getBasePresentationStageRect();
+    if (typeof presentZoomState.lastClientX === "number" && typeof presentZoomState.lastClientY === "number") {
+      const local = clientToStageLocal(presentZoomState.lastClientX, presentZoomState.lastClientY);
+      presentZoomState.focusX = local.x;
+      presentZoomState.focusY = local.y;
+    } else {
+      presentZoomState.focusX = rect.width / 2;
+      presentZoomState.focusY = rect.height / 2;
+    }
+    presentZoomState.active = true;
+    presentZoomState.pinned = false;
+    stage.classList.add("is-present-zoom");
+    renderPresentMagnifierOverlay();
+    rebuildPresentMagnifierClone();
+    renderPresentZoomHud();
+  } else {
+    resetPresentZoom();
+  }
+  return presentZoomState.active;
+}
+
+function adjustPresentZoomScale(delta) {
+  if (!isPresentationOrFullscreenActive() || !presentZoomState.active) return;
+  const next = Math.round((presentZoomState.scale + delta) * 10) / 10;
+  presentZoomState.scale = Math.max(presentZoomState.minScale, Math.min(presentZoomState.maxScale, next));
+  updatePresentMagnifierPosition();
+}
+
+function clearPresentTextNotes() {
+  presentTextState.notes = [];
+  presentTextState.activeNoteId = null;
+  presentTextState.pageIndex = state.currentPageIndex;
+  const existing = stage?.querySelector("#presentTextLayer");
+  if (existing) existing.remove();
+  if (presentZoomState.active) rebuildPresentMagnifierClone();
+}
+
+function removePresentTextNote(noteId) {
+  presentTextState.notes = presentTextState.notes.filter((n) => n.id !== noteId);
+  if (presentTextState.activeNoteId === noteId) presentTextState.activeNoteId = null;
+  const noteEl = stage?.querySelector(`.present-text-note[data-note-id="${noteId}"]`);
+  if (noteEl) noteEl.remove();
+  if (presentTextState.notes.length === 0) {
+    const layer = stage?.querySelector("#presentTextLayer");
+    if (layer) layer.remove();
+  }
+  if (presentZoomState.active) rebuildPresentMagnifierClone();
+}
+
+function buildPresentTextNoteElement(note) {
+  const noteEl = document.createElement("div");
+  noteEl.className = `present-text-note theme-${note.theme || "dark"}`;
+  noteEl.dataset.noteId = note.id;
+  noteEl.style.left = `${note.xPct}%`;
+  noteEl.style.top = `${note.yPct}%`;
+  noteEl.style.setProperty("--present-note-font-size", `${note.fontSize || 44}px`);
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "present-text-toolbar";
+
+  const dragHandle = document.createElement("button");
+  dragHandle.type = "button";
+  dragHandle.className = "present-text-drag-handle";
+  dragHandle.textContent = "⠿ 이동";
+  dragHandle.title = "드래그하여 위치 이동";
+
+  const sizeDownBtn = document.createElement("button");
+  sizeDownBtn.type = "button";
+  sizeDownBtn.className = "present-text-tool-btn";
+  sizeDownBtn.textContent = "A-";
+  sizeDownBtn.title = "글자 작게";
+
+  const sizeUpBtn = document.createElement("button");
+  sizeUpBtn.type = "button";
+  sizeUpBtn.className = "present-text-tool-btn";
+  sizeUpBtn.textContent = "A+";
+  sizeUpBtn.title = "글자 크게";
+
+  const themes = [
+    { id: "dark", label: "어두운 배경 + 흰 글씨" },
+    { id: "yellow", label: "노란 배경 + 검정 글씨" },
+    { id: "light", label: "흰 배경 + 검정 글씨" }
+  ];
+  const themeBtns = themes.map((t) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `present-text-tool-btn present-theme-dot dot-${t.id}${(note.theme || "dark") === t.id ? " is-active" : ""}`;
+    btn.title = t.label;
+    btn.dataset.themeId = t.id;
+    btn.addEventListener("mousedown", (e) => e.preventDefault());
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      note.theme = t.id;
+      noteEl.classList.remove("theme-dark", "theme-yellow", "theme-light");
+      noteEl.classList.add(`theme-${t.id}`);
+      themeBtns.forEach((b) => b.classList.toggle("is-active", b.dataset.themeId === t.id));
+    });
+    return btn;
+  });
+
+  const deleteBtn = document.createElement("button");
+  deleteBtn.type = "button";
+  deleteBtn.className = "present-text-tool-btn is-delete";
+  deleteBtn.textContent = "✕";
+  deleteBtn.title = "텍스트 창 삭제";
+
+  [dragHandle, sizeDownBtn, sizeUpBtn, deleteBtn].forEach((btn) => {
+    btn.addEventListener("mousedown", (e) => e.preventDefault());
+  });
+
+  toolbar.append(dragHandle, sizeDownBtn, sizeUpBtn, ...themeBtns, deleteBtn);
+
+  const growWrap = document.createElement("div");
+  growWrap.className = "present-text-grow-wrap";
+  growWrap.dataset.replicatedValue = note.text || "";
+
+  const textarea = document.createElement("textarea");
+  textarea.className = "present-text-input";
+  textarea.rows = 1;
+  textarea.placeholder = "내용을 입력하세요...";
+  textarea.spellcheck = false;
+  textarea.value = note.text || "";
+
+  growWrap.append(textarea);
+  noteEl.append(toolbar, growWrap);
+
+  // Event isolation so stage click / presentation shortcuts never misfire
+  noteEl.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!e.target.closest(".present-text-toolbar") && document.activeElement !== textarea) {
+      textarea.focus({ preventScroll: true });
+    }
+  });
+  noteEl.addEventListener("pointerdown", (e) => e.stopPropagation());
+
+  textarea.addEventListener("input", (e) => {
+    e.stopPropagation();
+    note.text = textarea.value;
+    growWrap.dataset.replicatedValue = textarea.value;
+    resetLayoutScrollPositions();
+    if (presentZoomState.active) rebuildPresentMagnifierClone();
+  });
+  textarea.addEventListener("focus", () => {
+    noteEl.classList.add("is-editing");
+    presentTextState.activeNoteId = note.id;
+    resetLayoutScrollPositions();
+  });
+  textarea.addEventListener("blur", () => {
+    noteEl.classList.remove("is-editing");
+    presentTextState.suppressNextStageClickUntil = Date.now() + 260;
+    if (presentTextState.activeNoteId === note.id) presentTextState.activeNoteId = null;
+    if (!String(note.text || "").trim()) {
+      removePresentTextNote(note.id);
+    }
+    resetLayoutScrollPositions();
+  });
+  textarea.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      clearPresentTextNotes();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      textarea.blur();
+    }
+  });
+
+  sizeDownBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    note.fontSize = Math.max(28, (note.fontSize || 44) - 4);
+    noteEl.style.setProperty("--present-note-font-size", `${note.fontSize}px`);
+  });
+  sizeUpBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    note.fontSize = Math.min(84, (note.fontSize || 44) + 4);
+    noteEl.style.setProperty("--present-note-font-size", `${note.fontSize}px`);
+  });
+  deleteBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    removePresentTextNote(note.id);
+  });
+
+  // Drag handle
+  let dragging = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragOrigXPct = 0;
+  let dragOrigYPct = 0;
+
+  dragHandle.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragging = true;
+    dragStartX = e.clientX;
+    dragStartY = e.clientY;
+    dragOrigXPct = note.xPct;
+    dragOrigYPct = note.yPct;
+    try {
+      dragHandle.setPointerCapture(e.pointerId);
+    } catch (err) {}
+  });
+  dragHandle.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    e.stopPropagation();
+    const rect = getBasePresentationStageRect();
+    const dxPct = ((e.clientX - dragStartX) / rect.width) * 100;
+    const dyPct = ((e.clientY - dragStartY) / rect.height) * 100;
+    note.xPct = Math.max(0, Math.min(92, dragOrigXPct + dxPct));
+    note.yPct = Math.max(0, Math.min(92, dragOrigYPct + dyPct));
+    noteEl.style.left = `${note.xPct}%`;
+    noteEl.style.top = `${note.yPct}%`;
+  });
+  const endDrag = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    e.stopPropagation();
+    presentTextState.suppressNextStageClickUntil = Date.now() + 260;
+    try {
+      dragHandle.releasePointerCapture(e.pointerId);
+    } catch (err) {}
+  };
+  dragHandle.addEventListener("pointerup", endDrag);
+  dragHandle.addEventListener("pointercancel", endDrag);
+
+  return noteEl;
+}
+
+function renderPresentTextLayer() {
+  if (!stage) return;
+  const existing = stage.querySelector("#presentTextLayer");
+  if (!isPresentationOrFullscreenActive() || presentTextState.notes.length === 0) {
+    if (existing) existing.remove();
+    return;
+  }
+  const layer = existing || document.createElement("div");
+  layer.id = "presentTextLayer";
+  layer.className = "present-text-layer";
+  layer.innerHTML = "";
+  presentTextState.notes.forEach((note) => {
+    layer.append(buildPresentTextNoteElement(note));
+  });
+  if (!existing) stage.append(layer);
+}
+
+function createPresentTextNoteAtMouse() {
+  if (!isPresentationOrFullscreenActive() || !stage) return;
+  let nx = 0.25;
+  let ny = 0.35;
+  if (typeof presentZoomState.lastClientX === "number" && typeof presentZoomState.lastClientY === "number") {
+    const norm = clientToStageNormalized(presentZoomState.lastClientX, presentZoomState.lastClientY);
+    nx = norm.nx;
+    ny = norm.ny;
+  }
+  const xPct = Math.max(2, Math.min(76, nx * 100));
+  const yPct = Math.max(3, Math.min(82, ny * 100));
+  const note = {
+    id: `ptn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    xPct,
+    yPct,
+    text: "",
+    theme: "dark",
+    fontSize: 44
+  };
+  presentTextState.pageIndex = state.currentPageIndex;
+  presentTextState.notes.push(note);
+
+  let layer = stage.querySelector("#presentTextLayer");
+  if (!layer) {
+    layer = document.createElement("div");
+    layer.id = "presentTextLayer";
+    layer.className = "present-text-layer";
+    stage.append(layer);
+  }
+  const noteEl = buildPresentTextNoteElement(note);
+  layer.append(noteEl);
+  const textarea = noteEl.querySelector(".present-text-input");
+  requestAnimationFrame(() => {
+    textarea?.focus({ preventScroll: true });
+    resetLayoutScrollPositions();
+  });
+}
+
+window.addEventListener("pointermove", (e) => {
+  presentZoomState.lastClientX = e.clientX;
+  presentZoomState.lastClientY = e.clientY;
+  if (presentZoomState.active && !presentZoomState.pinned && isPresentationOrFullscreenActive()) {
+    const local = clientToStageLocal(e.clientX, e.clientY);
+    presentZoomState.focusX = local.x;
+    presentZoomState.focusY = local.y;
+    updatePresentMagnifierPosition();
+  }
+}, { passive: true });
+
+window.addEventListener("wheel", (e) => {
+  if (!isPresentationOrFullscreenActive() || !presentZoomState.active) return;
+  if (!(e.ctrlKey || e.metaKey)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const delta = e.deltaY < 0 ? presentZoomState.step : -presentZoomState.step;
+  adjustPresentZoomScale(delta);
+}, { passive: false, capture: true });
+
 function updateFullscreenAnimState({ immediate = false } = {}) {
   if (!isPresentationOrFullscreenActive()) return;
   const page = currentPage();
@@ -11815,6 +12400,9 @@ function updateFullscreenAnimState({ immediate = false } = {}) {
       }
     }
   });
+  if (presentZoomState.active) {
+    rebuildPresentMagnifierClone();
+  }
 }
 
 function navigateFullscreenNext() {
@@ -11955,6 +12543,7 @@ if (syncChannel) {
 
         // 편집 모드에서 슬라이드를 이동하더라도 이중창 모드 화면의 슬라이드 번호는 이동하지 않음
         // (최초 1회 시작 슬라이드 인덱스만 동기화하고, 이후에는 이중창 자체의 슬라이드 위치 유지)
+        const prevPresentPageIndex = state.currentPageIndex;
         if (!isPresentPageInitialized) {
           const urlParams = new URLSearchParams(window.location.search);
           const pageFromUrl = parseInt(urlParams.get("page"), 10);
@@ -11969,6 +12558,10 @@ if (syncChannel) {
           if (Array.isArray(state.pages) && state.pages.length > 0) {
             state.currentPageIndex = Math.min(state.currentPageIndex, state.pages.length - 1);
           }
+        }
+        if (state.currentPageIndex !== prevPresentPageIndex) {
+          clearPresentTextNotes();
+          resetPresentZoom();
         }
 
         document.body.dataset.design = state.design;
@@ -12006,6 +12599,8 @@ if (syncChannel) {
       } else if (data.action === "SET_PAGE") {
         if (typeof data.pageIndex === "number" && data.pageIndex >= 0 && Array.isArray(state.pages) && data.pageIndex < state.pages.length) {
           state.currentPageIndex = data.pageIndex;
+          clearPresentTextNotes();
+          resetPresentZoom();
           fullscreenAnimStep = 0;
           renderStage();
           if (bgmController.isPresentationActive) {
@@ -12124,6 +12719,7 @@ if (isPresentMode) {
 
   window.addEventListener("keydown", (e) => {
     if (!isPresentMode) return;
+    if (isTextInputTarget(e.target) || isTextInputTarget(document.activeElement)) return;
     if (e.shiftKey || e.ctrlKey || e.metaKey) return;
     if (["ArrowRight", "ArrowDown", " ", "PageDown"].includes(e.key)) {
       e.preventDefault();
@@ -12132,17 +12728,47 @@ if (isPresentMode) {
       e.preventDefault();
       navigateFullscreenPrev();
     } else if (e.key === "Escape") {
+      if (presentTextState.notes.length > 0) {
+        e.preventDefault();
+        clearPresentTextNotes();
+        return;
+      }
+      if (presentZoomState.active) {
+        e.preventDefault();
+        resetPresentZoom();
+        return;
+      }
+      try { navigator.keyboard?.unlock?.(); } catch (err) {}
       window.close();
     }
   });
 
   stage?.addEventListener("click", (e) => {
-    if (e.target.closest(".timer-object-card, .bgm-present-control, button, input, select, a, .html-content-wrapper, .html-card-object")) return;
+    if (Date.now() < presentTextState.suppressNextStageClickUntil) return;
+    if (e.target.closest(".timer-object-card, .bgm-present-control, .present-text-layer, .present-text-note, .present-zoom-hud, button, input, select, a, .html-content-wrapper, .html-card-object")) return;
+    if (presentZoomState.active) {
+      e.preventDefault();
+      e.stopPropagation();
+      const local = clientToStageLocal(e.clientX, e.clientY);
+      presentZoomState.focusX = local.x;
+      presentZoomState.focusY = local.y;
+      presentZoomState.pinned = !presentZoomState.pinned;
+      updatePresentMagnifierPosition();
+      return;
+    }
     navigateFullscreenNext();
   });
 
-  window.addEventListener("beforeunload", () => bgmController.exitPresentation());
-  window.addEventListener("pagehide", () => bgmController.exitPresentation());
+  window.addEventListener("beforeunload", () => {
+    clearPresentTextNotes();
+    resetPresentZoom();
+    bgmController.exitPresentation();
+  });
+  window.addEventListener("pagehide", () => {
+    clearPresentTextNotes();
+    resetPresentZoom();
+    bgmController.exitPresentation();
+  });
 }
 
 stage?.addEventListener("input", () => {
@@ -12157,11 +12783,23 @@ document.addEventListener("fullscreenchange", () => {
     stage.classList.add("is-fullscreen");
     document.body.classList.add("is-fullscreen");
     fullscreenAnimStep = 0;
+    try {
+      if (navigator.keyboard && typeof navigator.keyboard.lock === "function") {
+        navigator.keyboard.lock(["Escape"]).catch(() => {});
+      }
+    } catch (err) {}
     renderStage();
     if (!isPresentMode) {
       bgmController.enterPresentation();
     }
   } else {
+    try {
+      if (navigator.keyboard && typeof navigator.keyboard.unlock === "function") {
+        navigator.keyboard.unlock();
+      }
+    } catch (err) {}
+    clearPresentTextNotes();
+    resetPresentZoom();
     stage.classList.remove("is-fullscreen");
     document.body.classList.remove("is-fullscreen");
     fullscreenAnimStep = 0;
@@ -12171,16 +12809,42 @@ document.addEventListener("fullscreenchange", () => {
     if (!isPresentMode) {
       bgmController.exitPresentation();
     }
+    resetLayoutScrollPositions();
     snapshot();
     updateRunningTimerDisplays();
     renderStage();
+    requestAnimationFrame(() => {
+      resetLayoutScrollPositions();
+      updateStageScale();
+      fitAllText();
+    });
+    setTimeout(() => {
+      resetLayoutScrollPositions();
+      updateStageScale();
+      fitAllText();
+    }, 80);
   }
 });
 
 stage.addEventListener("click", (event) => {
   const isFullscreen = document.fullscreenElement === stage || document.fullscreenElement === document.documentElement;
   if (isFullscreen || isPresentMode) {
-    if (event.target.closest(".timer-object-card, .bgm-present-control, button, input, select, a, .html-content-wrapper, .html-card-object")) {
+    if (Date.now() < presentTextState.suppressNextStageClickUntil) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (event.target.closest(".timer-object-card, .bgm-present-control, .present-text-layer, .present-text-note, .present-zoom-hud, button, input, select, a, .html-content-wrapper, .html-card-object")) {
+      return;
+    }
+    if (presentZoomState.active) {
+      event.preventDefault();
+      event.stopPropagation();
+      const local = clientToStageLocal(event.clientX, event.clientY);
+      presentZoomState.focusX = local.x;
+      presentZoomState.focusY = local.y;
+      presentZoomState.pinned = !presentZoomState.pinned;
+      updatePresentMagnifierPosition();
       return;
     }
     event.preventDefault();
@@ -12200,7 +12864,7 @@ function isStageBackgroundTarget(target) {
 
 stage.addEventListener("pointerdown", (event) => {
   commitActiveTextEditing();
-  if (event.button !== 0 || document.fullscreenElement === stage) return;
+  if (event.button !== 0 || document.fullscreenElement === stage || isPresentMode || event.target?.closest?.(".present-text-layer, .present-zoom-hud")) return;
   if (!isStageBackgroundTarget(event.target)) return;
 
   event.preventDefault();
@@ -12838,7 +13502,53 @@ document.addEventListener("keydown", (event) => {
   const isFullscreen = document.fullscreenElement === stage || document.fullscreenElement === document.documentElement;
   const modifier = event.ctrlKey || event.metaKey;
 
+  const activeEl = document.activeElement;
+  const targetEl = event.target;
+  const inFormField = ["INPUT", "TEXTAREA", "SELECT"].includes(activeEl?.tagName) || ["INPUT", "TEXTAREA", "SELECT"].includes(targetEl?.tagName);
+  const isContentEditing = Boolean(
+    activeEl?.isContentEditable ||
+    targetEl?.isContentEditable ||
+    activeEl?.closest?.("[contenteditable='true']") ||
+    targetEl?.closest?.("[contenteditable='true']") ||
+    document.querySelector(".canvas-text[contenteditable='true']")
+  );
+  const isEditingText = inFormField || isContentEditing;
+
   if (isPresentMode || isFullscreen) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (presentTextState.notes.length > 0) {
+        clearPresentTextNotes();
+        return;
+      }
+      if (presentZoomState.active) {
+        resetPresentZoom();
+        return;
+      }
+      try { navigator.keyboard?.unlock?.(); } catch (err) {}
+      if (isPresentMode) window.close();
+      else if (document.fullscreenElement) document.exitFullscreen();
+      return;
+    }
+    if (isEditingText) return;
+    if (!event.isComposing && event.keyCode !== 229 && !modifier && !event.altKey) {
+      const pKey = event.key ? event.key.toLowerCase() : "";
+      const pCode = event.code || "";
+      const pKeyCode = event.keyCode;
+      if (pCode === "KeyZ" || pKey === "z" || pKey === "ㅋ" || pKeyCode === 90) {
+        event.preventDefault();
+        event.stopPropagation();
+        togglePresentZoom();
+        return;
+      }
+      if (pCode === "KeyT" || pKey === "t" || pKey === "ㅅ" || pKeyCode === 84) {
+        event.preventDefault();
+        event.stopPropagation();
+        createPresentTextNoteAtMouse();
+        return;
+      }
+    }
     if (!event.shiftKey && !modifier) {
       if (["ArrowRight", "ArrowDown", " ", "PageDown"].includes(event.key)) {
         event.preventDefault();
@@ -12853,25 +13563,8 @@ document.addEventListener("keydown", (event) => {
         return;
       }
     }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      if (isPresentMode) window.close();
-      else if (document.fullscreenElement) document.exitFullscreen();
-      return;
-    }
   }
 
-  const activeEl = document.activeElement;
-  const targetEl = event.target;
-  const inFormField = ["INPUT", "TEXTAREA", "SELECT"].includes(activeEl?.tagName) || ["INPUT", "TEXTAREA", "SELECT"].includes(targetEl?.tagName);
-  const isContentEditing = Boolean(
-    activeEl?.isContentEditable ||
-    targetEl?.isContentEditable ||
-    activeEl?.closest?.("[contenteditable='true']") ||
-    targetEl?.closest?.("[contenteditable='true']") ||
-    document.querySelector(".canvas-text[contenteditable='true']")
-  );
-  const isEditingText = inFormField || isContentEditing;
   if (event.isComposing || event.keyCode === 229) return;
   const key = event.key ? event.key.toLowerCase() : "";
   const code = event.code || "";
@@ -13137,6 +13830,10 @@ document.addEventListener("keydown", (event) => {
 
 window.addEventListener("resize", () => {
   updateStageScale();
+  if (presentZoomState.active) {
+    rebuildPresentMagnifierClone();
+    updatePresentMagnifierPosition();
+  }
   requestAnimationFrame(fitAllText);
 });
 populateVariantSelects();
