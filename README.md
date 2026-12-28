@@ -1365,3 +1365,19 @@ AI 생성은 OpenAI 또는 Anthropic API 키를 한 개 이상 입력해 슬라�
 - **검증 결과**:
   - Scratchpad 브라우저 재현 검증을 통해 전체 화면(`#fullscreenButton`) 및 이중 창(`?mode=present`) 양쪽에서 버그 원인 확인 후 수정 적용.
   - `node --check app.js`: 구문 및 정적 무결성 검증 통과 (`exit=0`).
+
+## [2026-12-28 20:13] 업데이트 이력 (Commit ID: c279cd1)
+- **수정 내용**:
+  - `.plans/2026-12-28_1904_present-zoom-text-overlay-plan.md`:
+    - 발표 모드 실시간 확대(`Z`)·고가시성 텍스트 입력창(`T`)·단축키 안내 기능 구현 계획서 작성(생성 날짜·시간 표기).
+  - `app.js`:
+    - **발표 모드 스포트라이트 돋보기(`Z` + `Ctrl+마우스휠` + 클릭 고정) 구현 (`presentZoomState`, `renderPresentMagnifierOverlay`, `rebuildPresentMagnifierClone`, `updatePresentMagnifierPosition`, `togglePresentZoom`, `adjustPresentZoomScale`, `resetPresentZoom`)**: 전체 화면(`F`)과 발표(이중 창, `?mode=present`) 모두에서 `#presentMagnifierOverlay`를 통해 돋보기 바깥 영역을 어둡게(`.present-magnifier-dim`) 처리하고, 원형 렌즈(`#presentMagnifierLens`) 내부에 중복 `id`를 제거한 실시간 클론 스테이지를 `translate3d + scale`로 선명하게 확대 표시. `Ctrl+마우스휠`로 배율(`1.3× ~ 4.5×`) 및 돋보기 크기를 동시 조절하고, 클릭 시 위치 고정/해제 토글(슬라이드 넘김 차단) 및 우상단 1:1 고정 HUD(`#presentZoomHud`) 제공.
+    - **마우스 위치 고가시성 텍스트 입력창(`T`) 구현 (`presentTextState`, `createPresentTextNoteAtMouse`, `buildPresentTextNoteElement`, `renderPresentTextLayer`, `clearPresentTextNotes`)**: 마우스 위치에 대형·극굵기(`44px × --stage-scale`, `font-weight: 900`) 고대비 3색 테마(`dark`/`yellow`/`light`) 입력창을 즉시 포커스 생성. 드래그 이동·글자 크기(`A-`/`A+`)·개별 삭제 미니 툴바 제공, 입력 중 발표 단축키 전파 차단(한글 IME `KeyZ`/`ㅋ`, `KeyT`/`ㅅ` 대응), `renderStage()` 재렌더링 시 동일 슬라이드 노트 보존, 다음/이전 슬라이드 이동 및 발표 종료 시 자동 제거.
+    - **전체 화면 `Esc` 키 우선순위 및 Keyboard Lock 연동**: 전체 화면 진입 시 `navigator.keyboard.lock(["Escape"])`(종료 시 `unlock()`)를 연동하고, `Esc` 입력 시 `1순위: 텍스트창이 보이면 전체 화면 유지한 채 텍스트창만 닫기 → 2순위: 돋보기 해제 → 3순위: 전체 화면/이중 창 종료` 순서로 동작하도록 정리.
+    - **전체 화면 해제 시 레이아웃 흐트러짐 수정 및 이중 창 드래그 보호 (`resetLayoutScrollPositions`, `beginDrag`)**: 전체 화면 `<textarea>` 포커스/입력으로 상위 조상 컨테이너에 남는 숨겨진 스크롤 오프셋을 `focus`/`input`/`blur` 및 `fullscreenchange` 종료 시점(즉시·`requestAnimationFrame`·`80ms`)에 초기화하고 `updateStageScale()`/`fitAllText()` 재실행. `beginDrag()`에 `|| isPresentMode` 가드 추가.
+  - `style.css`:
+    - 스포트라이트 돋보기 오버레이(`.present-magnifier-overlay`, `.present-magnifier-dim`, `.present-magnifier-lens`, `.present-magnifier-stage-clone`, `.present-zoom-hud`) 및 고가시성 발표 텍스트 입력창(`.present-text-layer`, `.present-text-note`, `.present-text-toolbar`, `.present-text-grow-wrap`, `.present-text-input`) 스타일 추가.
+  - `index.html`:
+    - 좌측 패널 `#helpSection`의 `.shortcut-guide-box`에 `🖥️ 발표 모드 (전체 화면 / 이중 창) 단축키`(`Z`, `Ctrl+마우스휠`, `T`, `Esc`) 안내 섹션 추가 및 캐시 버스팅 쿼리(`?v=20261228-presenttools2`) 갱신.
+- **검증 결과**:
+  - `node --check app.js`: 구문 및 정적 무결성 검증 통과 (`exit=0`).
