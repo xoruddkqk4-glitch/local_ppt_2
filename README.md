@@ -1411,3 +1411,16 @@ AI 생성은 OpenAI 또는 Anthropic API 키를 한 개 이상 입력해 슬라�
   - 자동 검증 스크립트: `scratch/verify_report_charts.js`(24종 PASS), `scratch/verify_svg_diagrams.js`(8종 PASS), `scratch/verify_fixall.js`(A~F 6항목 PASS).
   - 서버 런타임 검증(임시 포트 8799): 잘못된 URL `400` 및 서버 생존 유지, 내부 파일(`.git`, `AGENTS.md`, `scratch/*`, `server.js`) `403`, 헤더/Origin 위반 `/api/generate` `403`, 1MB 초과 본문 `413`, 폰트 `200 font/ttf`, `/api/fs/status` `200`.
   - `/scratchpad` 브라우저 검증: 실행 취소/다시 실행 버튼 및 `Ctrl+Z`/`Ctrl+Y` 동작, 발표 중 `Backspace`/`Delete` 차단, 클릭 1단계 진행, 콘솔 앱 오류 0건 확인(스크립트 확인 대화상자는 브라우저 평가 도구 제한으로 미실행).
+
+## [2027-01-02 19:59] 업데이트 이력 (Commit ID: 6036373)
+- **수정 내용**:
+  - `designs/options.js`: 원본 HTML 덱(`cobalt-grid.html`, `creative-mode.html`, `retro-windows.html`) 기준으로 라이트/다크 모드 및 색상 정렬, 7개 테마의 `wb` 기준값 교정.
+  - `app.js`: `getResolvedStageTheme()` 및 시맨틱 CSS 변수 전파 구조 도입, `stage.style.background`를 `backgroundColor`로 교체해 25종 이상 CSS 테마 텍스처 복원, 사이드바 썸네일 `--thumb-accent-1~3` 3색 팔레트 동기화, SVG 다이어그램·차트 테마 전달 및 PNG 내보내기 시 슬라이드 배경색 채움 처리.
+  - `style.css`: 사문화된 다크 테마·아키타입·폰트 셀렉터 복구, 68종 본문 템플릿과 44종 디자인 테마 간 표면·가독성 일관화, 전체 화면/발표 모드 `.chart-data-editor` 숨김, `/scratchpad` 시각 검증 후속 다듬기 3건(플레이스홀더 명도 대비 강화, `.connected-circle:not(.root-node)` 불투명 배경 처리, 다크 테마 `.svg-diagram-quickbar` 대비 개선) 반영.
+  - `diagrams/svg-engine.js`, `charts/svg-chart-engine.js`: 8종 SVG 다이어그램 및 24종 보고서 차트를 슬라이드 배경에 녹아드는 투명 표면으로 전환하고 현재 선택된 디자인 테마의 3색 팔레트에 연동.
+  - `index.html`: 갱신된 스타일/스크립트 캐시 버스트 쿼리(`?v=20270102-themeconsist1`) 반영.
+  - `scratch/verify_theme_consistency.js`: 44종 테마 × 32종 SVG(총 1,408회 렌더) 및 색상 대비 일관성 자동 검증 스크립트 추가.
+- **검증 결과**:
+  - `node --check`: `app.js`, `designs/options.js`, `diagrams/svg-engine.js`, `charts/svg-chart-engine.js` 등 전체 JS 구문 검사 통과(`exit=0`).
+  - 자동 검증 스크립트: `scratch/verify_theme_consistency.js`(44종 테마 × 32종 SVG = 1,408회 렌더 PASS), `scratch/verify_report_charts.js`(24종 PASS), `scratch/verify_svg_diagrams.js`(8종 PASS), `scratch/verify_fixall.js`(A~F 전 항목 PASS).
+  - `/scratchpad` 브라우저 시각 검증 및 후속 3건 다듬기 반영 완료(콘솔 오류 0건).
