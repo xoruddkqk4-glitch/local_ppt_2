@@ -1424,3 +1424,16 @@ AI 생성은 OpenAI 또는 Anthropic API 키를 한 개 이상 입력해 슬라�
   - `node --check`: `app.js`, `designs/options.js`, `diagrams/svg-engine.js`, `charts/svg-chart-engine.js` 등 전체 JS 구문 검사 통과(`exit=0`).
   - 자동 검증 스크립트: `scratch/verify_theme_consistency.js`(44종 테마 × 32종 SVG = 1,408회 렌더 PASS), `scratch/verify_report_charts.js`(24종 PASS), `scratch/verify_svg_diagrams.js`(8종 PASS), `scratch/verify_fixall.js`(A~F 전 항목 PASS).
   - `/scratchpad` 브라우저 시각 검증 및 후속 3건 다듬기 반영 완료(콘솔 오류 0건).
+
+## [2027-01-02 21:23] 업데이트 이력 (Commit ID: 5fb5283)
+- **수정 내용**:
+  - `PRODUCT.md`, `DESIGN.md`: Impeccable 25개 전수 검증 결과에 따른 제품 개요·IA·에디터 크롬(`--ui-*`) vs 슬라이드 캔버스(44종 테마) 분리 원칙·타이포·곡률·접근성 규격 문서 신설.
+  - `style.css`: `:root` 에디터 UI 토큰(`--ui-*`, `--radius-sm/md/lg/pill`, `--ease-out-quint`) 도입, 11px 미만 기능 텍스트 제거(최소 12px) 및 파랑 강조 버튼 WCAG AA(`#1d4ed8`) 대비 확보, 전역 `:focus-visible` 및 `@media (prefers-reduced-motion: reduce)` 추가, `transition: all` 8건·바운스 이징·범용 폰트(`Helvetica`/`Inter`) 정리, 모달 상단 클리핑 해소(`.ai-intake` `z-index: 2000`), 고정 위치 6개 입력창 `box-sizing: border-box`, `#textToolbar` `flex-wrap` 및 비활성 버튼 대비 개선, `16:9` 커버 미리보기 배지 상단 바 분리, 테이블 스와치 1행 정렬(`24×24px`), 반응형 브레이크포인트(`<=1280px`, `<=1024px`) 및 `.table-object` 불투명 배경(`--surface-card-opaque`) 적용.
+  - `index.html`, `ai-intake.js`: 12개 빈 `<img src="">`를 동적 슬롯(`overlay-img-slot`)으로 전환해 `broken-image` 0건 달성, `<h1>` 중복·`#borderStyleSelect`(`파선`/`점선`)·12개 프리셋 셀렉트 `id`/`name`/`aria-label`·SVG 파비콘(`favicon.ico` 404 해소) 정리, 반복 인라인 `style=` 추출(180→65건), `xlsx` `defer` 및 캐시 버스트 갱신.
+  - `app.js`: `--surface-card-opaque` 토큰 전파, `fitAllText`/`fitTextGroupToCommonSize`/`fitBulletTextByLevel` 역할별 폰트 상한(`cover-title: 76px`, `cover-subtitle: 28px`, `page-title: 46px`)·`alignContent: flex-start` 측정 보정·제목 `overflowWrap: normal` 영단어 분리(`PRESENTATIO / N`) 방지·`document.fonts.ready` 재계산 도입, `addTableObject()` 초기 미수정 개조식 플레이스홀더 자동 정리.
+- **검증 결과**:
+  - `impeccable detect index.html style.css`: **88건 → 38건(-56.8%)** 감소 (`broken-image` 12→0, `undersized-ui-text` 14→0, `cramped-padding` 1→0, `overused-font` 2→0, `bounce-easing` 1→0, `transition: all` 8→0).
+  - `impeccable doctor .`: `No drift found.`
+  - `node --check`: `app.js`, `ai-intake.js`, `html-safety.js`, `server.js` 전 파일 통과 (`exit=0`), `style.css` 중괄호 균형 일치(1,516/1,516), `index.html` 미식별 폼 필드 0건.
+  - 자동 회귀 테스트 전체 통과: `verify_theme_consistency.js`(44종×32종=1,408회 렌더 PASS), `verify_fixall.js`(A~F PASS), `verify_report_charts.js`(24종 PASS), `verify_svg_diagrams.js`(8종 PASS).
+  - `/scratchpad` 브라우저 시각 검증을 통해 모달 클리핑·툴바 잘림·입력창 돌출·반응형·표지 맞춤·표 비침 결함을 식별하고 전량 수정 반영.
