@@ -1381,3 +1381,33 @@ AI 생성은 OpenAI 또는 Anthropic API 키를 한 개 이상 입력해 슬라�
     - 좌측 패널 `#helpSection`의 `.shortcut-guide-box`에 `🖥️ 발표 모드 (전체 화면 / 이중 창) 단축키`(`Z`, `Ctrl+마우스휠`, `T`, `Esc`) 안내 섹션 추가 및 캐시 버스팅 쿼리(`?v=20261228-presenttools2`) 갱신.
 - **검증 결과**:
   - `node --check app.js`: 구문 및 정적 무결성 검증 통과 (`exit=0`).
+
+## [2027-01-02 18:59] 업데이트 이력 (Commit ID: ea8ab1f)
+- **수정 내용**:
+  - `.plans/2027-01-02_1800_feature-verification-fix-plan.md`:
+    - 전체 기능 검증 결과(P0 6건, P1 12건, P2 21건) 및 `/apply all` 적용·검증 결과 기록.
+  - `server.js`:
+    - 잘못된 URL(`decodeURIComponent` 예외)에 `400` 반환 및 요청 핸들러 예외 방어로 서버 비정상 종료 방지.
+    - `.git`, `.agents`, `.antigravity`, `.plans`, `scratch`, `node_modules`, `*.md`/`*.cmd`/`*.ps1`, `server.js` 정적 파일 노출 차단(`403`) 및 폰트·이미지·JSON MIME 타입 확장.
+    - `POST /api/generate`에 `isTrustedLocalClient` 출처 검증(`403`), UTF-8 안전 `readJsonBody`(최대 1MB, 초과 시 `413`), 180초 타임아웃 적용 및 AI 시스템 프롬프트 허용 템플릿 목록 갱신(33종 → 41종, 원본 데이터 변환 가능 종류 기준).
+  - `html-safety.js` (신규):
+    - 리치 텍스트(`html`/`cellHtml`) 허용 태그·속성 화이트리스트 정화(`sanitizeRichHtml`), SVG 색상 검증(`safeColor`), `html-card` 활성 콘텐츠 감지·무력화(`findActiveFragments`, `collectActiveContent`, `neutralizeActiveHtml`), 경로+스크립트 서명 기반 신뢰 파일 기억(`localStorage`) 및 실행 여부 확인 대화상자(`askScriptTrust`) 구현.
+  - `app.js`:
+    - **발표 모드 입력·단축키 수정**: 발표/전체 화면 중 편집 단축키(삭제·붙여넣기·실행 취소·애니메이션 삭제 등) 및 `paste` 차단, 이중 창 중복 클릭 리스너 제거(1클릭 1단계 진행), 이중 창 전체 화면 해제 시 발표 레이아웃 유지.
+    - **전체 화면 `F` 단축키 보완 (`toggleFullscreenPresentation`, `hasOpenDialogModal`)**: `Ctrl+F`/`Alt+F` 충돌 차단, 모달 열림 중 오동작 방지, 합성 `.click()` 대신 직접 호출 및 차단 시 경고/토스트 안내.
+    - **AI 슬라이드 샘플 노출 회귀 수정 (`resolveAiSvgObjectText`, `createAiObjectPage`)**: AI 생성 리포트 차트·SVG 다이어그램에 원본 데이터를 변환 주입하고, 변환 불가 시 샘플 대신 레거시 템플릿으로 대체.
+    - **XSS 방어 및 `html-card` 스크립트 신뢰 정책 연동 (`runHtmlCardScripts`, `resolveHtmlScriptPolicyForPages`, `reconsiderHtmlScriptTrust`)**: 리치 텍스트·표 셀·토스트·도형 색상 정화, `html-card` 스크립트 전역 패치 복원 및 원본 보존, 차단 배지(`🔒 스크립트 차단됨`)와 재확인 대화상자 연동.
+    - **Redo(다시 실행) 구현 (`redo`, `serializeHistoryState`, `restoreHistoryState`)**: `Ctrl+Y`/`Ctrl+Shift+Z` 및 플로팅 툴바 버튼 연동, 파일 불러오기 직후 불필요한 초기 `snapshot()` 제거.
+    - **편집 정합성·리소스 정리**: 공유 클립보드 `pages` 다중 슬라이드 지원 및 저장 실패 시 구데이터 제거, 레이아웃 전환 시 사용자 테두리·글자 크기·애니메이션·표 서식 보존, 표 행/열 삭제 시 `cellHtml`/`userEditedCells` 정리, 단일 페이지 삭제 인덱스 보정, 타이머 `clearInterval` 및 `AudioContext` 재사용, 발표 창 타이머 조작 시 불필요한 `snapshot()` 제거, `pointercancel` 정리, `exitFullscreen`/`exportPngFile` 오류 처리, SVG 썸네일 표시·렌더 예외 방어·다이어그램 테마 선택자 분리.
+  - `charts/options.js`, `charts/svg-chart-samples.js`, `charts/svg-chart-engine.js`, `diagrams/options.js`, `diagrams/svg-samples.js`, `diagrams/svg-engine.js`:
+    - 보고용 SVG 차트(24종) 및 SVG 다이어그램(8종) 엔진 통합, 레거시 차트 변환 대상 확장(`canConvertLegacyChart`), 파싱 실패 시 예시 데이터 경고 배너 표시, 픽토그램 아이콘 상한(줄당 최대 30개) 자동 축척, 유니코드 마이너스/전각 숫자 정규화, 히스토그램 소수 구간 분할, 1 미만 소수·음수 전용 축 범위 보정.
+  - `ai-intake.js`, `index.html`, `style.css`:
+    - `/api/generate` 요청에 `X-Local-Ppt-Client: 1` 헤더 추가 및 포트 `8765` 하드코딩 안내 문구 제거.
+    - `html-safety.js` 로드, 우측 플로팅 툴바 `↩️ 실행 취소`/`↪️ 다시 실행` 버튼 및 도움말 단축키 안내 추가, 스크립트 실행 확인 대화상자·차단 배지 스타일 추가 및 캐시 버스팅 쿼리 갱신.
+  - `scratch/verify_report_charts.js`, `scratch/verify_svg_diagrams.js`, `scratch/verify_fixall.js`, `scratch/restore_appjs_block.js`:
+    - 차트·다이어그램 및 전체 수정 항목 자동 검증 스크립트 추가.
+- **검증 결과**:
+  - `node --check`: `app.js`, `server.js`, `ai-intake.js`, `html-safety.js`, `charts/*`, `diagrams/*` 전 파일 통과 (`exit=0`).
+  - 자동 검증 스크립트: `scratch/verify_report_charts.js`(24종 PASS), `scratch/verify_svg_diagrams.js`(8종 PASS), `scratch/verify_fixall.js`(A~F 6항목 PASS).
+  - 서버 런타임 검증(임시 포트 8799): 잘못된 URL `400` 및 서버 생존 유지, 내부 파일(`.git`, `AGENTS.md`, `scratch/*`, `server.js`) `403`, 헤더/Origin 위반 `/api/generate` `403`, 1MB 초과 본문 `413`, 폰트 `200 font/ttf`, `/api/fs/status` `200`.
+  - `/scratchpad` 브라우저 검증: 실행 취소/다시 실행 버튼 및 `Ctrl+Z`/`Ctrl+Y` 동작, 발표 중 `Backspace`/`Delete` 차단, 클릭 1단계 진행, 콘솔 앱 오류 0건 확인(스크립트 확인 대화상자는 브라우저 평가 도구 제한으로 미실행).
