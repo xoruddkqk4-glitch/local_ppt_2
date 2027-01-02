@@ -44,8 +44,30 @@
   };
   const fmtSigned = (n, unit = "") => `${n > 0 ? "+" : ""}${fmt(n, unit)}`;
 
-  const resolvePalette = (theme, customHex, computedAccent) =>
-    DiagEngine.resolveMonochromePalette(theme, customHex, computedAccent);
+  let activeChartPalette = null;
+  const resolvePalette = (theme, customHex, computedAccent, themeContext = null) => {
+    const p = DiagEngine.resolveMonochromePalette(theme, customHex, computedAccent, themeContext);
+    const baseSeries = (theme === "theme" && Array.isArray(themeContext?.palette) && themeContext.palette.length >= 3)
+      ? themeContext.palette
+      : [p.base, p.mid, p.dark];
+    p.series = [
+      baseSeries[0],
+      baseSeries[1],
+      baseSeries[2],
+      p.light,
+      p.deep,
+      p.tint2
+    ];
+    p.red = p.isDark ? "#f87171" : RED;
+    p.redSoft = p.isDark ? "rgba(248, 113, 113, 0.22)" : RED_SOFT;
+    p.amber = p.isDark ? "#fbbf24" : AMBER;
+    p.amberSoft = p.isDark ? "rgba(251, 191, 36, 0.20)" : AMBER_SOFT;
+    p.green = p.isDark ? "#34d399" : GREEN;
+    p.gray = p.isDark ? "#94a3b8" : GRAY;
+    p.grayLight = p.isDark ? "rgba(248, 250, 252, 0.26)" : GRAY_LIGHT;
+    p.grayBg = p.isDark ? "rgba(255, 255, 255, 0.08)" : GRAY_BG;
+    return p;
+  };
   const estW = (str, fs, fw = 500) => DiagEngine.estimateTextWidth(str, fs, fw);
   const wrap = (str, maxW, fs, maxLines = 2, fw = 500) => DiagEngine.wrapText(str, maxW, fs, maxLines, fw);
   const contrast = (hex) => {
@@ -67,23 +89,25 @@
 
   function textEl(x, y, str, opts = {}) {
     const fs = round(opts.fs ?? 13);
-    const fill = opts.fill || "#0f172a";
+    const fill = opts.fill || activeChartPalette?.ink || "#0f172a";
     const fw = opts.fw ?? 600;
     const anchor = opts.anchor || "middle";
     const dy = opts.dy ?? fs * 0.35;
-    return `<text x="${round(x)}" y="${round(y + dy)}" font-family="${esc(FONT_FAMILY)}" font-size="${fs}" font-weight="${fw}" fill="${esc(fill)}" text-anchor="${anchor}">${esc(str)}</text>`;
+    const fam = opts.fontFamily || activeChartPalette?.bodyFont || FONT_FAMILY;
+    return `<text x="${round(x)}" y="${round(y + dy)}" font-family="${esc(fam)}" font-size="${fs}" font-weight="${fw}" fill="${esc(fill)}" text-anchor="${anchor}">${esc(str)}</text>`;
   }
 
   function multiText(x, y, lines, opts = {}) {
     const fs = round(opts.fs ?? 13);
     const lh = round(opts.lh ?? fs * 1.26);
-    const fill = opts.fill || "#0f172a";
+    const fill = opts.fill || activeChartPalette?.ink || "#0f172a";
     const fw = opts.fw ?? 600;
     const anchor = opts.anchor || "middle";
+    const fam = opts.fontFamily || activeChartPalette?.bodyFont || FONT_FAMILY;
     const totalH = lines.length * lh;
     const firstY = y - totalH / 2 + lh / 2 + fs * 0.34;
     const tspans = lines.map((l, i) => `<tspan x="${round(x)}" y="${round(firstY + i * lh)}">${esc(l)}</tspan>`).join("");
-    return `<text font-family="${esc(FONT_FAMILY)}" font-size="${fs}" font-weight="${fw}" fill="${esc(fill)}" text-anchor="${anchor}">${tspans}</text>`;
+    return `<text font-family="${esc(fam)}" font-size="${fs}" font-weight="${fw}" fill="${esc(fill)}" text-anchor="${anchor}">${tspans}</text>`;
   }
 
   function renderHeader(parsed, palette, baseFs) {
@@ -95,13 +119,13 @@
     if (title) {
       const tfs = clamp(18, baseFs + 9, 28);
       const tLines = wrap(title, W - 96, tfs, 1, 800).lines;
-      svg += textEl(48, y + tfs * 0.4, tLines[0], { fs: tfs, fw: 800, fill: "#0f172a", anchor: "start", dy: tfs * 0.3 });
+      svg += textEl(48, y + tfs * 0.4, tLines[0], { fs: tfs, fw: 800, fill: palette.ink || "#0f172a", anchor: "start", dy: tfs * 0.3, fontFamily: palette.titleFont });
       y += tfs + 10;
     }
     if (subtitle) {
       const sfs = clamp(12, baseFs + 1, 17);
       const sLines = wrap(subtitle, W - 96, sfs, 1, 500).lines;
-      svg += textEl(48, y + sfs * 0.35, sLines[0], { fs: sfs, fw: 500, fill: "#475569", anchor: "start", dy: sfs * 0.3 });
+      svg += textEl(48, y + sfs * 0.35, sLines[0], { fs: sfs, fw: 500, fill: palette.muted || "#475569", anchor: "start", dy: sfs * 0.3 });
       y += sfs + 12;
     }
     svg += `<line x1="48" y1="${round(y)}" x2="${W - 48}" y2="${round(y)}" stroke="${palette.grid}" stroke-width="1.5"/>`;
@@ -109,9 +133,14 @@
   }
 
   function wrapSvg(body, defs = "") {
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" style="font-family:${FONT_FAMILY};display:block;">` +
+    const pal = activeChartPalette;
+    const fam = pal?.bodyFont || FONT_FAMILY;
+    const bgRect = !pal || (pal.bg && pal.bg !== "none")
+      ? `<rect x="0" y="0" width="${W}" height="${H}" fill="${esc(pal?.bg || "#ffffff")}"/>`
+      : "";
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" style="font-family:${esc(fam)};display:block;">` +
       (defs ? `<defs>${defs}</defs>` : "") +
-      `<rect x="0" y="0" width="${W}" height="${H}" fill="#ffffff"/>` +
+      bgRect +
       body + `</svg>`;
   }
 
@@ -162,12 +191,12 @@
     let body = hdr.svg;
     const sw = 48;
     // Zones: 미달, 보통, 달성
-    body += `<path d="${semiArcPath(cx, cy, r, 0, z1)}" fill="none" stroke="${RED_SOFT}" stroke-width="${sw}"/>`;
-    body += `<path d="${semiArcPath(cx, cy, r, z1, z2)}" fill="none" stroke="${AMBER_SOFT}" stroke-width="${sw}"/>`;
+    body += `<path d="${semiArcPath(cx, cy, r, 0, z1)}" fill="none" stroke="${p.redSoft}" stroke-width="${sw}"/>`;
+    body += `<path d="${semiArcPath(cx, cy, r, z1, z2)}" fill="none" stroke="${p.amberSoft}" stroke-width="${sw}"/>`;
     body += `<path d="${semiArcPath(cx, cy, r, z2, 1)}" fill="none" stroke="${p.tint2}" stroke-width="${sw}"/>`;
 
     // Active progress thin outer ring
-    body += `<path d="${semiArcPath(cx, cy, r, 0, curP)}" fill="none" stroke="${curP < z1 ? RED : curP < z2 ? AMBER : p.base}" stroke-width="12" stroke-linecap="round"/>`;
+    body += `<path d="${semiArcPath(cx, cy, r, 0, curP)}" fill="none" stroke="${curP < z1 ? p.red : curP < z2 ? p.amber : p.base}" stroke-width="12" stroke-linecap="round"/>`;
 
     // Ticks at zone boundaries & 0 / 100
     [0, z1, z2, 1].forEach((pt, idx) => {
@@ -178,9 +207,9 @@
       const oy = cy + (r + sw / 2 + 6) * Math.sin(ang);
       const lx = cx + (r + sw / 2 + 28) * Math.cos(ang);
       const ly = cy + (r + sw / 2 + 28) * Math.sin(ang);
-      body += `<line x1="${round(ix)}" y1="${round(iy)}" x2="${round(ox)}" y2="${round(oy)}" stroke="#475569" stroke-width="2"/>`;
+      body += `<line x1="${round(ix)}" y1="${round(iy)}" x2="${round(ox)}" y2="${round(oy)}" stroke="${p.muted}" stroke-width="2"/>`;
       const val = idx === 0 ? 0 : idx === 3 ? maxVal : d.zones[idx - 1];
-      body += textEl(lx, ly, fmt(val, d.unit), { fs: clamp(11, fs - 0.5, 14), fw: 700, fill: "#475569" });
+      body += textEl(lx, ly, fmt(val, d.unit), { fs: clamp(11, fs - 0.5, 14), fw: 700, fill: p.muted });
     });
 
     // Needle
@@ -192,26 +221,26 @@
     const base1Y = cy + 10 * Math.sin(perp);
     const base2X = cx - 10 * Math.cos(perp);
     const base2Y = cy - 10 * Math.sin(perp);
-    body += `<polygon points="${round(tipX)},${round(tipY)} ${round(base1X)},${round(base1Y)} ${round(base2X)},${round(base2Y)}" fill="#0f172a"/>`;
-    body += `<circle cx="${cx}" cy="${cy}" r="18" fill="#0f172a"/>`;
-    body += `<circle cx="${cx}" cy="${cy}" r="7" fill="#ffffff"/>`;
+    body += `<polygon points="${round(tipX)},${round(tipY)} ${round(base1X)},${round(base1Y)} ${round(base2X)},${round(base2Y)}" fill="${p.ink}"/>`;
+    body += `<circle cx="${cx}" cy="${cy}" r="18" fill="${p.ink}"/>`;
+    body += `<circle cx="${cx}" cy="${cy}" r="7" fill="${p.isDark ? p.slideBg : '#ffffff'}"/>`;
 
     // Value readout inside center & status badge
     const statusText = curP < z1 ? "미달 구간" : curP < z2 ? "보통 구간" : "달성 구간";
-    const statusBg = curP < z1 ? RED : curP < z2 ? AMBER : p.base;
+    const statusBg = curP < z1 ? p.red : curP < z2 ? p.amber : p.base;
     body += textEl(cx, cy - r * 0.42, fmt(d.current, d.unit), { fs: clamp(36, fs * 3.1, 52), fw: 900, fill: p.deep });
-    body += textEl(cx, cy - r * 0.24, `목표 ${fmt(d.target, d.unit)} 대비 ${pct.toFixed(1)}%`, { fs: clamp(14, fs + 2, 19), fw: 700, fill: "#475569" });
+    body += textEl(cx, cy - r * 0.24, `목표 ${fmt(d.target, d.unit)} 대비 ${pct.toFixed(1)}%`, { fs: clamp(14, fs + 2, 19), fw: 700, fill: p.muted });
     const bw = estW(statusText, 13, 800) + 28;
     body += `<rect x="${round(cx - bw / 2)}" y="${round(cy + 34)}" width="${round(bw)}" height="30" rx="15" fill="${statusBg}"/>`;
     body += textEl(cx, cy + 49, statusText, { fs: 13, fw: 800, fill: "#ffffff" });
 
     // Legend
     const legY = H - 30;
-    const leg = [["미달", RED_SOFT, RED], ["보통", AMBER_SOFT, AMBER], ["달성", p.tint2, p.base]];
+    const leg = [["미달", p.redSoft, p.red], ["보통", p.amberSoft, p.amber], ["달성", p.tint2, p.base]];
     let lx = cx - 150;
     leg.forEach(([lbl, bg, stroke]) => {
       body += `<rect x="${lx}" y="${legY - 8}" width="16" height="14" rx="3" fill="${bg}" stroke="${stroke}" stroke-width="1.5"/>`;
-      body += textEl(lx + 24, legY, lbl, { fs: 12.5, fw: 700, fill: "#334155", anchor: "start" });
+      body += textEl(lx + 24, legY, lbl, { fs: 12.5, fw: 700, fill: p.ink, anchor: "start" });
       lx += 108;
     });
     return wrapSvg(body);
@@ -239,12 +268,12 @@
     // Legend
     let lgX = plotX;
     const lgY = hdr.topY + 4;
-    body += `<rect x="${lgX}" y="${lgY - 6}" width="18" height="12" rx="2" fill="${p.base}"/>${textEl(lgX + 24, lgY, "실적", { fs: 11.5, fw: 700, anchor: "start", fill: "#334155" })}`;
+    body += `<rect x="${lgX}" y="${lgY - 6}" width="18" height="12" rx="2" fill="${p.base}"/>${textEl(lgX + 24, lgY, "실적", { fs: 11.5, fw: 700, anchor: "start", fill: p.ink })}`;
     lgX += 78;
-    body += `<line x1="${lgX}" y1="${lgY - 8}" x2="${lgX}" y2="${lgY + 8}" stroke="#0f172a" stroke-width="3.5"/>${textEl(lgX + 10, lgY, "목표", { fs: 11.5, fw: 700, anchor: "start", fill: "#334155" })}`;
+    body += `<line x1="${lgX}" y1="${lgY - 8}" x2="${lgX}" y2="${lgY + 8}" stroke="${p.ink}" stroke-width="3.5"/>${textEl(lgX + 10, lgY, "목표", { fs: 11.5, fw: 700, anchor: "start", fill: p.ink })}`;
     if (rows.some((r) => r.prev !== null)) {
       lgX += 72;
-      body += `<polygon points="${lgX},${lgY - 7} ${lgX + 7},${lgY + 5} ${lgX - 7},${lgY + 5}" fill="${RED}"/>${textEl(lgX + 14, lgY, "이전 실적", { fs: 11.5, fw: 700, anchor: "start", fill: "#334155" })}`;
+      body += `<polygon points="${lgX},${lgY - 7} ${lgX + 7},${lgY + 5} ${lgX - 7},${lgY + 5}" fill="${p.red}"/>${textEl(lgX + 14, lgY, "이전 실적", { fs: 11.5, fw: 700, anchor: "start", fill: p.ink })}`;
     }
 
     rows.forEach((r, idx) => {
@@ -252,13 +281,13 @@
       const bandH = clamp(28, rowH * 0.52, 46);
       const rBounds = r.ranges || [scale.max * 0.6, scale.max * 0.85, scale.max];
 
-      body += textEl(plotX - 18, cy, wrap(r.label, padL - 36, fs + 0.5, 1, 700).lines[0], { fs: fs + 0.5, fw: 700, anchor: "end", fill: "#0f172a" });
+      body += textEl(plotX - 18, cy, wrap(r.label, padL - 36, fs + 0.5, 1, 700).lines[0], { fs: fs + 0.5, fw: 700, anchor: "end", fill: p.ink });
 
       // 3 qualitative range bands
       const bx1 = xOf(rBounds[0]);
       const bx2 = xOf(rBounds[1]);
       const bx3 = xOf(Math.max(rBounds[2], r.target));
-      body += `<rect x="${plotX}" y="${round(cy - bandH / 2)}" width="${round(bx3 - plotX)}" height="${round(bandH)}" rx="4" fill="#e2e8f0"/>`;
+      body += `<rect x="${plotX}" y="${round(cy - bandH / 2)}" width="${round(bx3 - plotX)}" height="${round(bandH)}" rx="4" fill="${p.grid}"/>`;
       body += `<rect x="${plotX}" y="${round(cy - bandH / 2)}" width="${round(bx2 - plotX)}" height="${round(bandH)}" rx="4" fill="#cbd5e1"/>`;
       body += `<rect x="${plotX}" y="${round(cy - bandH / 2)}" width="${round(bx1 - plotX)}" height="${round(bandH)}" rx="4" fill="#94a3b8" fill-opacity="0.55"/>`;
 
@@ -270,18 +299,18 @@
 
       // Target vertical line
       const tx = xOf(r.target);
-      body += `<line x1="${round(tx)}" y1="${round(cy - bandH / 2 - 5)}" x2="${round(tx)}" y2="${round(cy + bandH / 2 + 5)}" stroke="#0f172a" stroke-width="3.8"/>`;
+      body += `<line x1="${round(tx)}" y1="${round(cy - bandH / 2 - 5)}" x2="${round(tx)}" y2="${round(cy + bandH / 2 + 5)}" stroke="${p.ink}" stroke-width="3.8"/>`;
 
       // Previous period triangle marker (ONLY if user provided prev)
       if (r.prev !== null && Number.isFinite(r.prev)) {
         const px = xOf(r.prev);
-        body += `<polygon points="${round(px)},${round(cy + bandH / 2 - 1)} ${round(px + 8)},${round(cy + bandH / 2 + 12)} ${round(px - 8)},${round(cy + bandH / 2 + 12)}" fill="${RED}"/>`;
+        body += `<polygon points="${round(px)},${round(cy + bandH / 2 - 1)} ${round(px + 8)},${round(cy + bandH / 2 + 12)} ${round(px - 8)},${round(cy + bandH / 2 + 12)}" fill="${p.red}"/>`;
       }
 
       // Right-side summary
       const diff = r.actual - r.target;
-      body += textEl(plotX + plotW + 18, cy - 8, `${fmt(r.actual, d.unit)} / ${fmt(r.target, d.unit)}`, { fs: clamp(11.5, fs, 15), fw: 800, anchor: "start", fill: "#0f172a" });
-      body += textEl(plotX + plotW + 18, cy + 12, diff >= 0 ? `달성 (${fmtSigned(diff, d.unit)})` : `미달 (${fmtSigned(diff, d.unit)})`, { fs: clamp(10.5, fs - 1, 13), fw: 700, anchor: "start", fill: diff >= 0 ? p.base : RED });
+      body += textEl(plotX + plotW + 18, cy - 8, `${fmt(r.actual, d.unit)} / ${fmt(r.target, d.unit)}`, { fs: clamp(11.5, fs, 15), fw: 800, anchor: "start", fill: p.ink });
+      body += textEl(plotX + plotW + 18, cy + 12, diff >= 0 ? `달성 (${fmtSigned(diff, d.unit)})` : `미달 (${fmtSigned(diff, d.unit)})`, { fs: clamp(10.5, fs - 1, 13), fw: 700, anchor: "start", fill: diff >= 0 ? p.base : p.red });
     });
 
     // Bottom axis ticks
@@ -289,7 +318,7 @@
     scale.ticks.forEach((t) => {
       const tx = xOf(t);
       body += `<line x1="${round(tx)}" y1="${startY}" x2="${round(tx)}" y2="${round(axisY - 6)}" stroke="${p.grid}" stroke-width="0.9" stroke-dasharray="3 3" opacity="0.6"/>`;
-      body += textEl(tx, axisY + 10, fmt(t, d.unit), { fs: 11, fw: 600, fill: "#64748b" });
+      body += textEl(tx, axisY + 10, fmt(t, d.unit), { fs: 11, fw: 600, fill: p.muted });
     });
     return wrapSvg(body);
   }
@@ -309,7 +338,7 @@
       const r = maxR - idx * stride;
       const shade = p.getShade(0.88 - idx * (0.55 / Math.max(ringCount - 1, 1)));
       const clampedP = clamp(0, it.pct / 100, 1);
-      body += `<circle cx="${cx}" cy="${cy}" r="${round(r)}" fill="none" stroke="${GRAY_BG}" stroke-width="${round(sw)}"/>`;
+      body += `<circle cx="${cx}" cy="${cy}" r="${round(r)}" fill="none" stroke="${p.grayBg}" stroke-width="${round(sw)}"/>`;
       if (clampedP > 0) {
         const endDeg = clampedP >= 0.999 ? 359.8 : clampedP * 360;
         body += `<path d="${arcPath(cx, cy, r, 0, endDeg)}" fill="none" stroke="${shade}" stroke-width="${round(sw)}" stroke-linecap="round"/>`;
@@ -317,14 +346,14 @@
       // Over-100% overlap ring indicator
       if (it.pct > 100) {
         const overDeg = Math.min(359, (it.pct - 100) * 3.6);
-        body += `<path d="${arcPath(cx, cy, r, 0, overDeg)}" fill="none" stroke="${GREEN}" stroke-width="${round(sw * 0.45)}" stroke-linecap="round"/>`;
+        body += `<path d="${arcPath(cx, cy, r, 0, overDeg)}" fill="none" stroke="${p.green}" stroke-width="${round(sw * 0.45)}" stroke-linecap="round"/>`;
       }
     });
 
     // Center label
     const avgPct = items.reduce((s, it) => s + it.pct, 0) / Math.max(items.length, 1);
     body += textEl(cx, cy - 8, `${avgPct.toFixed(0)}%`, { fs: clamp(22, fs * 2, 34), fw: 900, fill: p.deep });
-    body += textEl(cx, cy + 16, "평균 달성률", { fs: 12, fw: 600, fill: "#64748b" });
+    body += textEl(cx, cy + 16, "평균 달성률", { fs: 12, fw: 600, fill: p.muted });
 
     // Right legend table
     const tx = 685;
@@ -332,20 +361,20 @@
     const rowH = clamp(46, (H - hdr.topY - 96) / Math.max(items.length, 1), 66);
     const ty0 = cy - (items.length * rowH) / 2;
 
-    body += textEl(tx + 28, ty0 - 18, "항목", { fs: 12, fw: 700, fill: "#64748b", anchor: "start" });
-    body += textEl(tx + tw - 110, ty0 - 18, "실적 / 목표", { fs: 12, fw: 700, fill: "#64748b", anchor: "end" });
-    body += textEl(tx + tw, ty0 - 18, "달성률", { fs: 12, fw: 700, fill: "#64748b", anchor: "end" });
-    body += `<line x1="${tx}" y1="${round(ty0 - 4)}" x2="${tx + tw}" y2="${round(ty0 - 4)}" stroke="${GRAY_LIGHT}" stroke-width="1.5"/>`;
+    body += textEl(tx + 28, ty0 - 18, "항목", { fs: 12, fw: 700, fill: p.muted, anchor: "start" });
+    body += textEl(tx + tw - 110, ty0 - 18, "실적 / 목표", { fs: 12, fw: 700, fill: p.muted, anchor: "end" });
+    body += textEl(tx + tw, ty0 - 18, "달성률", { fs: 12, fw: 700, fill: p.muted, anchor: "end" });
+    body += `<line x1="${tx}" y1="${round(ty0 - 4)}" x2="${tx + tw}" y2="${round(ty0 - 4)}" stroke="${p.grayLight}" stroke-width="1.5"/>`;
 
     items.forEach((it, idx) => {
       const shade = p.getShade(0.88 - idx * (0.55 / Math.max(ringCount - 1, 1)));
       const ry = ty0 + idx * rowH + rowH / 2;
       body += `<circle cx="${tx + 10}" cy="${round(ry)}" r="7" fill="${shade}"/>`;
-      body += textEl(tx + 28, ry, it.label, { fs: fs + 0.5, fw: 700, fill: "#0f172a", anchor: "start" });
-      body += textEl(tx + tw - 110, ry, `${fmt(it.actual, d.unit)} / ${fmt(it.target, d.unit)}`, { fs: fs - 0.5, fw: 600, fill: "#475569", anchor: "end" });
-      body += textEl(tx + tw, ry, `${it.pct.toFixed(1)}%${it.pct > 100 ? " ★" : ""}`, { fs: fs + 0.5, fw: 800, fill: it.pct >= 100 ? GREEN : p.deep, anchor: "end" });
+      body += textEl(tx + 28, ry, it.label, { fs: fs + 0.5, fw: 700, fill: p.ink, anchor: "start" });
+      body += textEl(tx + tw - 110, ry, `${fmt(it.actual, d.unit)} / ${fmt(it.target, d.unit)}`, { fs: fs - 0.5, fw: 600, fill: p.muted, anchor: "end" });
+      body += textEl(tx + tw, ry, `${it.pct.toFixed(1)}%${it.pct > 100 ? " ★" : ""}`, { fs: fs + 0.5, fw: 800, fill: it.pct >= 100 ? p.green : p.deep, anchor: "end" });
       if (idx < items.length - 1) {
-        body += `<line x1="${tx}" y1="${round(ty0 + (idx + 1) * rowH)}" x2="${tx + tw}" y2="${round(ty0 + (idx + 1) * rowH)}" stroke="${GRAY_BG}" stroke-width="1.2"/>`;
+        body += `<line x1="${tx}" y1="${round(ty0 + (idx + 1) * rowH)}" x2="${tx + tw}" y2="${round(ty0 + (idx + 1) * rowH)}" stroke="${p.grayBg}" stroke-width="1.2"/>`;
       }
     });
     return wrapSvg(body);
@@ -370,7 +399,7 @@
     scale.ticks.forEach((t) => {
       const y = yOf(t);
       body += `<line x1="${plotX}" y1="${round(y)}" x2="${plotX + plotW}" y2="${round(y)}" stroke="${p.grid}" stroke-width="1"/>`;
-      body += textEl(plotX - 12, y, fmt(t, d.unit), { fs: 11.5, fw: 600, fill: "#64748b", anchor: "end" });
+      body += textEl(plotX - 12, y, fmt(t, d.unit), { fs: 11.5, fw: 600, fill: p.muted, anchor: "end" });
     });
 
     // Build stepped bars & target staircase
@@ -380,32 +409,32 @@
       const x2 = x1 + colW;
       const ay = yOf(it.actual);
       const isShort = it.target !== null && it.actual < it.target;
-      body += `<rect x="${round(x1 + 3)}" y="${round(ay)}" width="${round(colW - 6)}" height="${round(plotY + plotH - ay)}" fill="${isShort ? p.light : p.base}" stroke="#ffffff" stroke-width="1.5"/>`;
+      body += `<rect x="${round(x1 + 3)}" y="${round(ay)}" width="${round(colW - 6)}" height="${round(plotY + plotH - ay)}" fill="${isShort ? p.light : p.base}" stroke="${p.slideBg || '#ffffff'}" stroke-width="1.5"/>`;
 
       if (it.target !== null) {
         const ty = yOf(it.target);
         if (it.actual < it.target) {
           // shortfall highlight zone
-          body += `<rect x="${round(x1 + 3)}" y="${round(ty)}" width="${round(colW - 6)}" height="${round(ay - ty)}" fill="${RED}" fill-opacity="0.18"/>`;
+          body += `<rect x="${round(x1 + 3)}" y="${round(ty)}" width="${round(colW - 6)}" height="${round(ay - ty)}" fill="${p.red}" fill-opacity="0.18"/>`;
         }
         targetPath += idx === 0 ? `M ${round(x1)} ${round(ty)} L ${round(x2)} ${round(ty)}` : ` L ${round(x1)} ${round(ty)} L ${round(x2)} ${round(ty)}`;
         const gap = it.actual - it.target;
-        body += textEl((x1 + x2) / 2, Math.min(ay, ty) - 14, fmtSigned(gap, d.unit), { fs: clamp(10.5, fs - 1, 12.5), fw: 800, fill: gap >= 0 ? p.deep : RED });
+        body += textEl((x1 + x2) / 2, Math.min(ay, ty) - 14, fmtSigned(gap, d.unit), { fs: clamp(10.5, fs - 1, 12.5), fw: 800, fill: gap >= 0 ? p.deep : p.red });
       } else {
         body += textEl((x1 + x2) / 2, ay - 12, fmt(it.actual, d.unit), { fs: clamp(11, fs - 0.5, 13), fw: 700, fill: p.deep });
       }
 
-      body += textEl((x1 + x2) / 2, plotY + plotH + 22, it.label, { fs: clamp(11, fs - 0.5, 14), fw: 700, fill: "#334155" });
+      body += textEl((x1 + x2) / 2, plotY + plotH + 22, it.label, { fs: clamp(11, fs - 0.5, 14), fw: 700, fill: p.ink });
     });
 
     if (targetPath) {
-      body += `<path d="${targetPath}" fill="none" stroke="#0f172a" stroke-width="3.2" stroke-dasharray="8 4"/>`;
+      body += `<path d="${targetPath}" fill="none" stroke="${p.ink}" stroke-width="3.2" stroke-dasharray="8 4"/>`;
     }
 
     // Legend
-    body += `<rect x="${plotX}" y="${hdr.topY}" width="16" height="12" rx="2" fill="${p.base}"/>${textEl(plotX + 22, hdr.topY + 6, "누적 실적", { fs: 12, fw: 700, anchor: "start", fill: "#334155" })}`;
+    body += `<rect x="${plotX}" y="${hdr.topY}" width="16" height="12" rx="2" fill="${p.base}"/>${textEl(plotX + 22, hdr.topY + 6, "누적 실적", { fs: 12, fw: 700, anchor: "start", fill: p.ink })}`;
     if (targetPath) {
-      body += `<line x1="${plotX + 105}" y1="${hdr.topY + 6}" x2="${plotX + 132}" y2="${hdr.topY + 6}" stroke="#0f172a" stroke-width="3" stroke-dasharray="6 3"/>${textEl(plotX + 138, hdr.topY + 6, "목표 계단", { fs: 12, fw: 700, anchor: "start", fill: "#334155" })}`;
+      body += `<line x1="${plotX + 105}" y1="${hdr.topY + 6}" x2="${plotX + 132}" y2="${hdr.topY + 6}" stroke="${p.ink}" stroke-width="3" stroke-dasharray="6 3"/>${textEl(plotX + 138, hdr.topY + 6, "목표 계단", { fs: 12, fw: 700, anchor: "start", fill: p.ink })}`;
     }
     return wrapSvg(body);
   }
@@ -422,13 +451,13 @@
 
     let body = hdr.svg;
     // Track & filled bar
-    body += `<rect x="${padX}" y="${round(barY)}" width="${barW}" height="${barH}" rx="${barH / 2}" fill="${GRAY_BG}" stroke="${GRAY_LIGHT}" stroke-width="1.5"/>`;
+    body += `<rect x="${padX}" y="${round(barY)}" width="${barW}" height="${barH}" rx="${barH / 2}" fill="${p.grayBg}" stroke="${p.grayLight}" stroke-width="1.5"/>`;
     const fw = Math.max(barH, xOf(d.current) - padX);
     body += `<rect x="${padX}" y="${round(barY)}" width="${round(Math.min(barW, fw))}" height="${barH}" rx="${barH / 2}" fill="${p.base}"/>`;
 
     // Start & End labels
-    body += textEl(padX, barY + barH + 28, `0${d.unit}`, { fs: 12, fw: 700, fill: "#64748b", anchor: "start" });
-    body += textEl(padX + barW, barY + barH + 28, `목표 ${fmt(d.target, d.unit)}`, { fs: 13, fw: 800, fill: "#0f172a", anchor: "end" });
+    body += textEl(padX, barY + barH + 28, `0${d.unit}`, { fs: 12, fw: 700, fill: p.muted, anchor: "start" });
+    body += textEl(padX + barW, barY + barH + 28, `목표 ${fmt(d.target, d.unit)}`, { fs: 13, fw: 800, fill: p.ink, anchor: "end" });
 
     // Current position pill above bar
     const curX = clamp(padX + 48, xOf(d.current), padX + barW - 48);
@@ -443,10 +472,10 @@
       const mx = xOf(ms.value);
       const reached = d.current >= ms.value;
       const above = idx % 2 === 0;
-      const pinColor = reached ? p.dark : GRAY;
+      const pinColor = reached ? p.dark : p.gray;
       const flagY = above ? barY - 38 : barY + barH + 38;
       body += `<line x1="${round(mx)}" y1="${round(above ? flagY : barY + barH)}" x2="${round(mx)}" y2="${round(above ? barY : flagY)}" stroke="${pinColor}" stroke-width="2.4"/>`;
-      body += `<circle cx="${round(mx)}" cy="${round(barY + barH / 2)}" r="9" fill="#ffffff" stroke="${pinColor}" stroke-width="3.2"/>`;
+      body += `<circle cx="${round(mx)}" cy="${round(barY + barH / 2)}" r="9" fill="${p.isDark ? p.slideBg : '#ffffff'}" stroke="${pinColor}" stroke-width="3.2"/>`;
       body += `<polygon points="${round(mx)},${round(flagY - 12)} ${round(mx + 16)},${round(flagY - 6)} ${round(mx)},${round(flagY)}" fill="${pinColor}"/>`;
 
       const lbl = `${fmt(ms.value, d.unit)}${ms.date ? ` · ${ms.date}` : ""}`;
@@ -455,7 +484,7 @@
 
     // Bottom remaining summary bar
     const rem = Math.max(0, d.target - d.current);
-    body += textEl(W / 2, H - 56, rem > 0 ? `목표까지 남은 금액: ${fmt(rem, d.unit)}` : `목표 ${fmt(d.target, d.unit)} 달성 완료!`, { fs: fs + 2, fw: 800, fill: rem > 0 ? p.dark : GREEN });
+    body += textEl(W / 2, H - 56, rem > 0 ? `목표까지 남은 금액: ${fmt(rem, d.unit)}` : `목표 ${fmt(d.target, d.unit)} 달성 완료!`, { fs: fs + 2, fw: 800, fill: rem > 0 ? p.dark : p.green });
     return wrapSvg(body);
   }
 
@@ -476,7 +505,7 @@
       const cx = padX + idx * (colW + gap) + colW / 2;
       const bx = cx - batW / 2;
       const fillPct = clamp(0, it.pct / 100, 1);
-      const fillColor = it.pct >= 100 ? GREEN : it.pct >= 75 ? p.base : it.pct >= 50 ? AMBER : RED;
+      const fillColor = it.pct >= 100 ? p.green : it.pct >= 75 ? p.base : it.pct >= 50 ? p.amber : p.red;
 
       // Rank badge
       body += textEl(cx, batTop - 22, `#${idx + 1}`, { fs: 12, fw: 800, fill: idx === 0 ? p.deep : "#64748b" });
@@ -484,7 +513,7 @@
       const capW = batW * 0.4;
       body += `<rect x="${round(cx - capW / 2)}" y="${round(batTop - 11)}" width="${round(capW)}" height="12" rx="3" fill="#475569"/>`;
       // Battery shell
-      body += `<rect x="${round(bx)}" y="${round(batTop)}" width="${round(batW)}" height="${round(batH)}" rx="12" fill="#f8fafc" stroke="#334155" stroke-width="3.2"/>`;
+      body += `<rect x="${round(bx)}" y="${round(batTop)}" width="${round(batW)}" height="${round(batH)}" rx="12" fill="${p.surface}" stroke="${p.muted}" stroke-width="3.2"/>`;
       // Charge fill
       const innerPad = 6;
       const maxFillH = batH - innerPad * 2;
@@ -497,10 +526,10 @@
       body += textEl(cx, batTop + batH / 2, pText, { fs: clamp(16, fs + 4, 24), fw: 900, fill: fillPct > 0.52 ? "#ffffff" : "#0f172a" });
 
       // Owner name + memo below
-      body += textEl(cx, batTop + batH + 26, wrap(it.label, colW, fs + 1, 1, 800).lines[0], { fs: clamp(12, fs + 1, 16), fw: 800, fill: "#0f172a" });
+      body += textEl(cx, batTop + batH + 26, wrap(it.label, colW, fs + 1, 1, 800).lines[0], { fs: clamp(12, fs + 1, 16), fw: 800, fill: p.ink });
       if (it.memo) {
         const mLines = wrap(it.memo, colW + 8, clamp(10.5, fs - 1, 13), 2, 500).lines;
-        body += multiText(cx, batTop + batH + 58, mLines, { fs: clamp(10.5, fs - 1, 13), fw: 500, fill: "#475569" });
+        body += multiText(cx, batTop + batH + 58, mLines, { fs: clamp(10.5, fs - 1, 13), fw: 500, fill: p.muted });
       }
     });
     return wrapSvg(body);
@@ -525,7 +554,7 @@
       } else if (idx < d.filledCells + d.scenarioCells) {
         body += `<rect x="${round(x)}" y="${round(y)}" width="${round(cellS)}" height="${round(cellS)}" rx="5" fill="${p.light}" stroke="${p.base}" stroke-width="1.4" stroke-dasharray="3 2"/>`;
       } else {
-        body += `<rect x="${round(x)}" y="${round(y)}" width="${round(cellS)}" height="${round(cellS)}" rx="5" fill="#f8fafc" stroke="${GRAY_LIGHT}" stroke-width="1.4"/>`;
+        body += `<rect x="${round(x)}" y="${round(y)}" width="${round(cellS)}" height="${round(cellS)}" rx="5" fill="${p.surface}" stroke="${p.grayLight}" stroke-width="1.4"/>`;
       }
     }
 
@@ -537,7 +566,7 @@
 
     body += `<rect x="${round(sx)}" y="${round(sy)}" width="${round(sw)}" height="${round(gridSize - 36)}" rx="14" fill="${p.surface}" stroke="${p.grid}" stroke-width="1.5"/>`;
     body += textEl(sx + 32, sy + 52, `${pct.toFixed(1)}%`, { fs: 52, fw: 900, fill: p.deep, anchor: "start" });
-    body += textEl(sx + 32, sy + 92, `목표 ${fmt(d.target, d.unit)} 중 ${fmt(d.actual, d.unit)} 달성`, { fs: fs + 1.5, fw: 700, fill: "#334155", anchor: "start" });
+    body += textEl(sx + 32, sy + 92, `목표 ${fmt(d.target, d.unit)} 중 ${fmt(d.actual, d.unit)} 달성`, { fs: fs + 1.5, fw: 700, fill: p.ink, anchor: "start" });
 
     let ly = sy + 148;
     const rowItems = [
@@ -546,11 +575,11 @@
     if (d.scenarioCells > 0) {
       rowItems.push([d.scenarioLabel || "가정 시나리오", `+${fmt(d.scenario, d.unit)} (${d.scenarioCells}칸)`, p.light, p.base]);
     }
-    rowItems.push(["부족분 (빈칸)", `${fmt(Math.max(0, d.target - d.actual - d.scenario), d.unit)} (${d.emptyCells}칸)`, "#f8fafc", GRAY_LIGHT]);
+    rowItems.push(["부족분 (빈칸)", `${fmt(Math.max(0, d.target - d.actual - d.scenario), d.unit)} (${d.emptyCells}칸)`, "#f8fafc", p.grayLight]);
 
     rowItems.forEach(([lbl, val, fill, stroke]) => {
       body += `<rect x="${sx + 32}" y="${ly - 10}" width="20" height="20" rx="4" fill="${fill}" stroke="${stroke === "none" ? fill : stroke}" stroke-width="1.6"/>`;
-      body += textEl(sx + 64, ly, lbl, { fs: fs + 0.5, fw: 700, fill: "#0f172a", anchor: "start" });
+      body += textEl(sx + 64, ly, lbl, { fs: fs + 0.5, fw: 700, fill: p.ink, anchor: "start" });
       body += textEl(sx + sw - 32, ly, val, { fs: fs + 0.5, fw: 800, fill: p.deep, anchor: "end" });
       ly += 50;
     });
@@ -580,14 +609,14 @@
     }
 
     // Outer casing
-    body += `<rect x="${cx - tubeW / 2}" y="${tubeTop}" width="${tubeW}" height="${tubeH + 34}" rx="${tubeW / 2}" fill="${GRAY_BG}" stroke="#334155" stroke-width="3.5"/>`;
-    body += `<circle cx="${cx}" cy="${bulbCy}" r="${bulbR}" fill="${p.base}" stroke="#334155" stroke-width="3.5"/>`;
+    body += `<rect x="${cx - tubeW / 2}" y="${tubeTop}" width="${tubeW}" height="${tubeH + 34}" rx="${tubeW / 2}" fill="${p.grayBg}" stroke="${p.muted}" stroke-width="3.5"/>`;
+    body += `<circle cx="${cx}" cy="${bulbCy}" r="${bulbR}" fill="${p.base}" stroke="${p.muted}" stroke-width="3.5"/>`;
     // Fill inside tube
     body += `<rect x="${cx - tubeW / 2 + 8}" y="${round(fillTop)}" width="${tubeW - 16}" height="${round(fillH + 40)}" rx="18" fill="${p.base}"/>`;
     body += `<circle cx="${cx}" cy="${bulbCy}" r="${bulbR - 8}" fill="${p.base}"/>`;
     // Highlight goal line at top
-    body += `<line x1="${cx - tubeW / 2 - 10}" y1="${tubeTop}" x2="${cx + tubeW / 2 + 18}" y2="${tubeTop}" stroke="#0f172a" stroke-width="3"/>`;
-    body += textEl(cx + tubeW / 2 + 28, tubeTop, `목표 ${fmt(d.target, d.unit)}`, { fs: fs + 1, fw: 800, fill: "#0f172a", anchor: "start" });
+    body += `<line x1="${cx - tubeW / 2 - 10}" y1="${tubeTop}" x2="${cx + tubeW / 2 + 18}" y2="${tubeTop}" stroke="${p.ink}" stroke-width="3"/>`;
+    body += textEl(cx + tubeW / 2 + 28, tubeTop, `목표 ${fmt(d.target, d.unit)}`, { fs: fs + 1, fw: 800, fill: p.ink, anchor: "start" });
     // Actual pct inside bulb
     body += textEl(cx, bulbCy, `${(pct * 100).toFixed(0)}%`, { fs: 24, fw: 900, fill: "#ffffff" });
 
@@ -596,14 +625,14 @@
     const pw = W - px - 72;
     const py = hdr.topY + 60;
     const cards = [
-      { k: "목표 금액", v: fmt(d.target, d.unit), c: "#0f172a", bg: GRAY_BG },
+      { k: "목표 금액", v: fmt(d.target, d.unit), c: "#0f172a", bg: p.grayBg },
       { k: d.label || "확정 실적", v: fmt(d.actual, d.unit), c: p.deep, bg: p.tint1 },
-      { k: "남은 금액", v: fmt(d.remaining, d.unit), c: d.remaining > 0 ? RED : GREEN, bg: d.remaining > 0 ? RED_SOFT : "#dcfce7" }
+      { k: "남은 금액", v: fmt(d.remaining, d.unit), c: d.remaining > 0 ? p.red : p.green, bg: d.remaining > 0 ? p.redSoft : "#dcfce7" }
     ];
     cards.forEach((c, idx) => {
       const cy = py + idx * 124;
-      body += `<rect x="${px}" y="${cy}" width="${pw}" height="104" rx="14" fill="${c.bg}" stroke="${GRAY_LIGHT}" stroke-width="1"/>`;
-      body += textEl(px + 28, cy + 32, c.k, { fs: fs + 0.5, fw: 700, fill: "#475569", anchor: "start" });
+      body += `<rect x="${px}" y="${cy}" width="${pw}" height="104" rx="14" fill="${c.bg}" stroke="${p.grayLight}" stroke-width="1"/>`;
+      body += textEl(px + 28, cy + 32, c.k, { fs: fs + 0.5, fw: 700, fill: p.muted, anchor: "start" });
       body += textEl(px + 28, cy + 68, c.v, { fs: 32, fw: 900, fill: c.c, anchor: "start" });
     });
     return wrapSvg(body);
@@ -628,7 +657,7 @@
     scale.ticks.forEach((t) => {
       const y = yOf(t);
       body += `<line x1="${plotX}" y1="${round(y)}" x2="${plotX + plotW}" y2="${round(y)}" stroke="${p.grid}" stroke-width="1"/>`;
-      body += textEl(plotX - 12, y, fmt(t, d.unit), { fs: 11.5, fw: 600, fill: "#64748b", anchor: "end" });
+      body += textEl(plotX - 12, y, fmt(t, d.unit), { fs: 11.5, fw: 600, fill: p.muted, anchor: "end" });
     });
 
     const hi = clamp(0, d.highlightIndex, pts.length - 1);
@@ -644,7 +673,7 @@
     // Pre-inflection segment (neutral gray) & post-inflection segment (bold theme accent)
     if (hi > 0) {
       const pre = pts.slice(0, hi + 1).map((pt, i) => `${round(xOf(i))},${round(yOf(pt.value))}`).join(" ");
-      body += `<polyline points="${pre}" fill="none" stroke="${GRAY}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>`;
+      body += `<polyline points="${pre}" fill="none" stroke="${p.gray}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>`;
     }
     const post = pts.slice(hi).map((pt, i) => `${round(xOf(hi + i))},${round(yOf(pt.value))}`).join(" ");
     body += `<polyline points="${post}" fill="none" stroke="${p.base}" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round"/>`;
@@ -653,9 +682,9 @@
       const px = xOf(i);
       const py = yOf(pt.value);
       const active = i >= hi;
-      body += `<circle cx="${round(px)}" cy="${round(py)}" r="${active ? 7 : 5.5}" fill="#ffffff" stroke="${active ? p.base : GRAY}" stroke-width="3"/>`;
+      body += `<circle cx="${round(px)}" cy="${round(py)}" r="${active ? 7 : 5.5}" fill="${p.isDark ? p.slideBg : '#ffffff'}" stroke="${active ? p.base : p.gray}" stroke-width="3"/>`;
       body += textEl(px, py - 18, fmt(pt.value, d.unit), { fs: clamp(11, fs - 0.5, 13.5), fw: active ? 800 : 600, fill: active ? p.deep : "#475569" });
-      body += textEl(px, plotY + plotH + 24, pt.label, { fs: clamp(11, fs - 0.5, 14), fw: active ? 700 : 600, fill: "#334155" });
+      body += textEl(px, plotY + plotH + 24, pt.label, { fs: clamp(11, fs - 0.5, 14), fw: active ? 700 : 600, fill: p.ink });
     });
     return wrapSvg(body);
   }
@@ -684,7 +713,7 @@
     scale.ticks.forEach((t) => {
       const y = yOf(t);
       body += `<line x1="${plotX}" y1="${round(y)}" x2="${plotX + plotW}" y2="${round(y)}" stroke="${p.grid}" stroke-width="1"/>`;
-      body += textEl(plotX - 12, y, fmt(t, d.unit), { fs: 11.5, fw: 600, fill: "#64748b", anchor: "end" });
+      body += textEl(plotX - 12, y, fmt(t, d.unit), { fs: 11.5, fw: 600, fill: p.muted, anchor: "end" });
     });
 
     const linePts = pts.map((pt, i) => `${round(xOf(i))},${round(yOf(pt.value))}`).join(" ");
@@ -696,19 +725,19 @@
     const hasTarget = pts.some((pt) => Number.isFinite(pt.target));
     if (hasTarget) {
       const tPts = pts.map((pt, i) => Number.isFinite(pt.target) ? `${round(xOf(i))},${round(yOf(pt.target))}` : null).filter(Boolean).join(" ");
-      body += `<polyline points="${tPts}" fill="none" stroke="#0f172a" stroke-width="2.4" stroke-dasharray="7 5"/>`;
+      body += `<polyline points="${tPts}" fill="none" stroke="${p.ink}" stroke-width="2.4" stroke-dasharray="7 5"/>`;
       const lastT = pts[pts.length - 1].target;
       if (Number.isFinite(lastT)) {
-        body += textEl(plotX + plotW + 6, yOf(lastT), `목표 ${fmt(lastT, d.unit)}`, { fs: 11, fw: 800, fill: "#0f172a", anchor: "start" });
+        body += textEl(plotX + plotW + 6, yOf(lastT), `목표 ${fmt(lastT, d.unit)}`, { fs: 11, fw: 800, fill: p.ink, anchor: "start" });
       }
       if (d.divergeIndex >= 0) {
         const di = d.divergeIndex;
         const dx = xOf(di);
         const gap = pts[di].value - pts[di].target;
-        body += `<line x1="${round(dx)}" y1="${plotY}" x2="${round(dx)}" y2="${plotY + plotH}" stroke="${gap >= 0 ? p.dark : RED}" stroke-width="2.2" stroke-dasharray="5 4"/>`;
+        body += `<line x1="${round(dx)}" y1="${plotY}" x2="${round(dx)}" y2="${plotY + plotH}" stroke="${gap >= 0 ? p.dark : p.red}" stroke-width="2.2" stroke-dasharray="5 4"/>`;
         const chip = `${pts[di].label} 격차 ${fmtSigned(gap, d.unit)}`;
         const cw = estW(chip, 11.5, 800) + 20;
-        body += `<rect x="${round(clamp(plotX, dx - cw / 2, plotX + plotW - cw))}" y="${plotY - 26}" width="${round(cw)}" height="24" rx="12" fill="${gap >= 0 ? p.dark : RED}"/>`;
+        body += `<rect x="${round(clamp(plotX, dx - cw / 2, plotX + plotW - cw))}" y="${plotY - 26}" width="${round(cw)}" height="24" rx="12" fill="${gap >= 0 ? p.dark : p.red}"/>`;
         body += textEl(clamp(plotX + cw / 2, dx, plotX + plotW - cw / 2), plotY - 14, chip, { fs: 11.5, fw: 800, fill: "#ffffff" });
       }
     }
@@ -716,9 +745,9 @@
     pts.forEach((pt, i) => {
       const px = xOf(i);
       const py = yOf(pt.value);
-      body += `<circle cx="${round(px)}" cy="${round(py)}" r="5.5" fill="${p.base}" stroke="#ffffff" stroke-width="2"/>`;
+      body += `<circle cx="${round(px)}" cy="${round(py)}" r="5.5" fill="${p.base}" stroke="${p.slideBg || '#ffffff'}" stroke-width="2"/>`;
       body += textEl(px, py - 15, fmt(pt.value, d.unit), { fs: 11.5, fw: 700, fill: p.deep });
-      body += textEl(px, plotY + plotH + 24, pt.label, { fs: 12, fw: 700, fill: "#334155" });
+      body += textEl(px, plotY + plotH + 24, pt.label, { fs: 12, fw: 700, fill: p.ink });
     });
     return wrapSvg(body, defs);
   }
@@ -752,10 +781,10 @@
       const by = yOf(Math.max(0, it.diff));
       const bh = Math.max(3, Math.abs(yOf(it.diff) - zeroY));
       const pos = it.diff >= 0;
-      body += `<rect x="${round(cx - barW / 2)}" y="${round(by)}" width="${round(barW)}" height="${round(bh)}" rx="5" fill="${pos ? p.base : RED}"/>`;
+      body += `<rect x="${round(cx - barW / 2)}" y="${round(by)}" width="${round(barW)}" height="${round(bh)}" rx="5" fill="${pos ? p.base : p.red}"/>`;
       const ly = pos ? by - 14 : by + bh + 16;
-      body += textEl(cx, ly, fmtSigned(it.diff, d.unit), { fs: clamp(11, fs - 0.5, 13.5), fw: 800, fill: pos ? p.deep : RED });
-      body += textEl(cx, plotY + plotH + 22, wrap(it.label, colW - 6, fs, 1, 700).lines[0], { fs: clamp(11.5, fs, 14), fw: 700, fill: "#334155" });
+      body += textEl(cx, ly, fmtSigned(it.diff, d.unit), { fs: clamp(11, fs - 0.5, 13.5), fw: 800, fill: pos ? p.deep : p.red });
+      body += textEl(cx, plotY + plotH + 22, wrap(it.label, colW - 6, fs, 1, 700).lines[0], { fs: clamp(11.5, fs, 14), fw: 700, fill: p.ink });
     });
     return wrapSvg(body);
   }
@@ -773,21 +802,21 @@
     const maxV = Math.max(...d.items.flatMap((it) => it.values), 1);
     const scale = niceTicks(0, maxV * 1.12, 5);
     const yOf = (v) => plotY + plotH - clamp(0, v / (scale.max > 0 ? scale.max : 1), 1) * plotH;
-    const colors = sCount === 2 ? [GRAY, p.base] : [GRAY, p.light, p.base];
+    const colors = sCount === 2 ? [p.gray, p.base] : [p.gray, p.light, p.base];
 
     let body = hdr.svg;
     // Legend
     let lgX = plotX;
     d.seriesNames.forEach((sn, si) => {
       body += `<rect x="${lgX}" y="${hdr.topY + 4}" width="16" height="12" rx="3" fill="${colors[si % colors.length]}"/>`;
-      body += textEl(lgX + 22, hdr.topY + 10, sn, { fs: 12.5, fw: 700, fill: "#334155", anchor: "start" });
+      body += textEl(lgX + 22, hdr.topY + 10, sn, { fs: 12.5, fw: 700, fill: p.ink, anchor: "start" });
       lgX += estW(sn, 12.5, 700) + 48;
     });
 
     scale.ticks.forEach((t) => {
       const y = yOf(t);
       body += `<line x1="${plotX}" y1="${round(y)}" x2="${plotX + plotW}" y2="${round(y)}" stroke="${p.grid}" stroke-width="1"/>`;
-      body += textEl(plotX - 12, y, fmt(t, d.unit), { fs: 11.5, fw: 600, fill: "#64748b", anchor: "end" });
+      body += textEl(plotX - 12, y, fmt(t, d.unit), { fs: 11.5, fw: 600, fill: p.muted, anchor: "end" });
     });
 
     const catW = plotW / Math.max(d.items.length, 1);
@@ -803,7 +832,7 @@
         body += `<rect x="${round(x)}" y="${round(y)}" width="${round(barW)}" height="${round(plotY + plotH - y)}" rx="4" fill="${colors[si % colors.length]}"/>`;
         body += textEl(x + barW / 2, y - 12, fmt(val, ""), { fs: clamp(10.5, fs - 1.5, 13), fw: 700, fill: si === sCount - 1 ? p.deep : "#475569" });
       });
-      body += textEl(plotX + idx * catW + catW / 2, plotY + plotH + 24, it.label, { fs: clamp(11.5, fs, 14), fw: 700, fill: "#334155" });
+      body += textEl(plotX + idx * catW + catW / 2, plotY + plotH + 24, it.label, { fs: clamp(11.5, fs, 14), fw: 700, fill: p.ink });
     });
     return wrapSvg(body);
   }
@@ -821,10 +850,10 @@
     const yOf = (v) => botY - ((v - (minV - pad)) / Math.max(maxV - minV + pad * 2, 1)) * (botY - topY);
 
     let body = hdr.svg;
-    body += `<line x1="${lx}" y1="${topY - 12}" x2="${lx}" y2="${botY + 12}" stroke="${GRAY_LIGHT}" stroke-width="2.5"/>`;
-    body += `<line x1="${rx}" y1="${topY - 12}" x2="${rx}" y2="${botY + 12}" stroke="${GRAY_LIGHT}" stroke-width="2.5"/>`;
-    body += textEl(lx, topY - 30, d.leftLabel, { fs: fs + 2, fw: 800, fill: "#0f172a" });
-    body += textEl(rx, topY - 30, d.rightLabel, { fs: fs + 2, fw: 800, fill: "#0f172a" });
+    body += `<line x1="${lx}" y1="${topY - 12}" x2="${lx}" y2="${botY + 12}" stroke="${p.grayLight}" stroke-width="2.5"/>`;
+    body += `<line x1="${rx}" y1="${topY - 12}" x2="${rx}" y2="${botY + 12}" stroke="${p.grayLight}" stroke-width="2.5"/>`;
+    body += textEl(lx, topY - 30, d.leftLabel, { fs: fs + 2, fw: 800, fill: p.ink });
+    body += textEl(rx, topY - 30, d.rightLabel, { fs: fs + 2, fw: 800, fill: p.ink });
 
     // Simple vertical collision resolution for left & right labels
     const spreadLabels = (arr) => {
@@ -841,17 +870,17 @@
     d.items.forEach((it) => {
       const y1 = yOf(it.prev);
       const y2 = yOf(it.curr);
-      const color = it.dropped ? RED : GRAY;
+      const color = it.dropped ? p.red : p.gray;
       body += `<line x1="${lx}" y1="${round(y1)}" x2="${rx}" y2="${round(y2)}" stroke="${color}" stroke-width="${it.dropped ? 4.2 : 2.5}" stroke-linecap="round"/>`;
       body += `<circle cx="${lx}" cy="${round(y1)}" r="${it.dropped ? 6.5 : 5}" fill="${color}"/>`;
       body += `<circle cx="${rx}" cy="${round(y2)}" r="${it.dropped ? 6.5 : 5}" fill="${color}"/>`;
     });
 
     leftLabels.forEach(({ y, it }) => {
-      body += textEl(lx - 18, clamp(topY, y, botY), `${it.label}  ${fmt(it.prev, d.unit)}`, { fs: clamp(11.5, fs, 14), fw: it.dropped ? 800 : 600, fill: it.dropped ? RED : "#475569", anchor: "end" });
+      body += textEl(lx - 18, clamp(topY, y, botY), `${it.label}  ${fmt(it.prev, d.unit)}`, { fs: clamp(11.5, fs, 14), fw: it.dropped ? 800 : 600, fill: it.dropped ? p.red : "#475569", anchor: "end" });
     });
     rightLabels.forEach(({ y, it }) => {
-      body += textEl(rx + 18, clamp(topY, y, botY), `${fmt(it.curr, d.unit)} (${fmtSigned(it.diff, d.unit)})`, { fs: clamp(11.5, fs, 14), fw: it.dropped ? 800 : 600, fill: it.dropped ? RED : "#475569", anchor: "start" });
+      body += textEl(rx + 18, clamp(topY, y, botY), `${fmt(it.curr, d.unit)} (${fmtSigned(it.diff, d.unit)})`, { fs: clamp(11.5, fs, 14), fw: it.dropped ? 800 : 600, fill: it.dropped ? p.red : "#475569", anchor: "start" });
     });
     return wrapSvg(body);
   }
@@ -870,27 +899,27 @@
 
     let body = hdr.svg;
     // Legend
-    body += `<circle cx="${plotX + 8}" cy="${hdr.topY + 10}" r="7" fill="#ffffff" stroke="#475569" stroke-width="2.5"/>${textEl(plotX + 22, hdr.topY + 10, "목표", { fs: 12, fw: 700, anchor: "start", fill: "#334155" })}`;
-    body += `<circle cx="${plotX + 88}" cy="${hdr.topY + 10}" r="7" fill="${p.base}"/>${textEl(plotX + 102, hdr.topY + 10, "실적 (달성)", { fs: 12, fw: 700, anchor: "start", fill: "#334155" })}`;
-    body += `<circle cx="${plotX + 206}" cy="${hdr.topY + 10}" r="7" fill="${RED}"/>${textEl(plotX + 220, hdr.topY + 10, "실적 (미달)", { fs: 12, fw: 700, anchor: "start", fill: "#334155" })}`;
+    body += `<circle cx="${plotX + 8}" cy="${hdr.topY + 10}" r="7" fill="${p.isDark ? p.slideBg : '#ffffff'}" stroke="${p.muted}" stroke-width="2.5"/>${textEl(plotX + 22, hdr.topY + 10, "목표", { fs: 12, fw: 700, anchor: "start", fill: p.ink })}`;
+    body += `<circle cx="${plotX + 88}" cy="${hdr.topY + 10}" r="7" fill="${p.base}"/>${textEl(plotX + 102, hdr.topY + 10, "실적 (달성)", { fs: 12, fw: 700, anchor: "start", fill: p.ink })}`;
+    body += `<circle cx="${plotX + 206}" cy="${hdr.topY + 10}" r="7" fill="${p.red}"/>${textEl(plotX + 220, hdr.topY + 10, "실적 (미달)", { fs: 12, fw: 700, anchor: "start", fill: p.ink })}`;
 
     scale.ticks.forEach((t) => {
       const tx = xOf(t);
       body += `<line x1="${round(tx)}" y1="${startY}" x2="${round(tx)}" y2="${round(startY + d.items.length * rowH)}" stroke="${p.grid}" stroke-width="1"/>`;
-      body += textEl(tx, startY + d.items.length * rowH + 20, fmt(t, d.unit), { fs: 11, fw: 600, fill: "#64748b" });
+      body += textEl(tx, startY + d.items.length * rowH + 20, fmt(t, d.unit), { fs: 11, fw: 600, fill: p.muted });
     });
 
     d.items.forEach((it, idx) => {
       const cy = startY + idx * rowH + rowH / 2;
       const xt = xOf(it.target);
       const xa = xOf(it.actual);
-      const color = it.achieved ? p.base : RED;
+      const color = it.achieved ? p.base : p.red;
 
-      body += textEl(plotX - 18, cy, it.label, { fs: fs + 0.5, fw: 700, fill: "#0f172a", anchor: "end" });
-      body += `<line x1="${plotX}" y1="${round(cy)}" x2="${plotX + plotW}" y2="${round(cy)}" stroke="${GRAY_BG}" stroke-width="2"/>`;
+      body += textEl(plotX - 18, cy, it.label, { fs: fs + 0.5, fw: 700, fill: p.ink, anchor: "end" });
+      body += `<line x1="${plotX}" y1="${round(cy)}" x2="${plotX + plotW}" y2="${round(cy)}" stroke="${p.grayBg}" stroke-width="2"/>`;
       body += `<line x1="${round(xt)}" y1="${round(cy)}" x2="${round(xa)}" y2="${round(cy)}" stroke="${color}" stroke-width="6" stroke-linecap="round"/>`;
-      body += `<circle cx="${round(xt)}" cy="${round(cy)}" r="9" fill="#ffffff" stroke="#334155" stroke-width="3"/>`;
-      body += `<circle cx="${round(xa)}" cy="${round(cy)}" r="9.5" fill="${color}" stroke="#ffffff" stroke-width="2"/>`;
+      body += `<circle cx="${round(xt)}" cy="${round(cy)}" r="9" fill="${p.isDark ? p.slideBg : '#ffffff'}" stroke="${p.muted}" stroke-width="3"/>`;
+      body += `<circle cx="${round(xa)}" cy="${round(cy)}" r="9.5" fill="${color}" stroke="${p.slideBg || '#ffffff'}" stroke-width="2"/>`;
       body += textEl(plotX + plotW + 18, cy, fmtSigned(it.diff, d.unit), { fs: fs + 1, fw: 800, fill: color, anchor: "start" });
     });
     return wrapSvg(body);
@@ -914,14 +943,14 @@
     xs.ticks.forEach((t) => {
       const tx = xOf(t);
       body += `<line x1="${round(tx)}" y1="${plotY}" x2="${round(tx)}" y2="${plotY + plotH}" stroke="${p.grid}" stroke-width="1"/>`;
-      body += textEl(tx, plotY + plotH + 20, fmt(t), { fs: 11, fw: 600, fill: "#64748b" });
+      body += textEl(tx, plotY + plotH + 20, fmt(t), { fs: 11, fw: 600, fill: p.muted });
     });
     ys.ticks.forEach((t) => {
       const ty = yOf(t);
       body += `<line x1="${plotX}" y1="${round(ty)}" x2="${plotX + plotW}" y2="${round(ty)}" stroke="${p.grid}" stroke-width="1"/>`;
-      body += textEl(plotX - 12, ty, fmt(t), { fs: 11, fw: 600, fill: "#64748b", anchor: "end" });
+      body += textEl(plotX - 12, ty, fmt(t), { fs: 11, fw: 600, fill: p.muted, anchor: "end" });
     });
-    body += `<rect x="${plotX}" y="${plotY}" width="${plotW}" height="${plotH}" fill="none" stroke="${GRAY_LIGHT}" stroke-width="1.5"/>`;
+    body += `<rect x="${plotX}" y="${plotY}" width="${plotW}" height="${plotH}" fill="none" stroke="${p.grayLight}" stroke-width="1.5"/>`;
 
     // Linear trend line
     const tx1 = xs.min;
@@ -931,24 +960,24 @@
     body += `<line x1="${round(xOf(tx1))}" y1="${round(yOf(ty1))}" x2="${round(xOf(tx2))}" y2="${round(yOf(ty2))}" stroke="${p.mid}" stroke-width="2" stroke-dasharray="6 5"/>`;
 
     // Axis titles
-    body += textEl(plotX + plotW / 2, H - 22, d.xAxis, { fs: fs + 1, fw: 800, fill: "#0f172a" });
-    body += `<text x="28" y="${round(plotY + plotH / 2)}" font-family="${esc(FONT_FAMILY)}" font-size="${round(fs + 1)}" font-weight="800" fill="#0f172a" text-anchor="middle" transform="rotate(-90 28 ${round(plotY + plotH / 2)})">${esc(d.yAxis)}</text>`;
+    body += textEl(plotX + plotW / 2, H - 22, d.xAxis, { fs: fs + 1, fw: 800, fill: p.ink });
+    body += `<text x="28" y="${round(plotY + plotH / 2)}" font-family="${esc(p.bodyFont || FONT_FAMILY)}" font-size="${round(fs + 1)}" font-weight="800" fill="${p.ink}" text-anchor="middle" transform="rotate(-90 28 ${round(plotY + plotH / 2)})">${esc(d.yAxis)}</text>`;
 
     // Points & labels
     d.points.forEach((pt) => {
       const px = xOf(pt.x);
       const py = yOf(pt.y);
       if (pt.outlier) {
-        body += `<circle cx="${round(px)}" cy="${round(py)}" r="16" fill="${RED}" fill-opacity="0.16"/>`;
-        body += `<circle cx="${round(px)}" cy="${round(py)}" r="9" fill="${RED}" stroke="#ffffff" stroke-width="2.5"/>`;
+        body += `<circle cx="${round(px)}" cy="${round(py)}" r="16" fill="${p.red}" fill-opacity="0.16"/>`;
+        body += `<circle cx="${round(px)}" cy="${round(py)}" r="9" fill="${p.red}" stroke="${p.slideBg || '#ffffff'}" stroke-width="2.5"/>`;
         const tag = `${pt.label} (이상치)`;
         const tw = estW(tag, 12, 800) + 16;
         const lx = clamp(plotX + 6, px + 14, plotX + plotW - tw - 6);
-        body += `<rect x="${round(lx)}" y="${round(py - 12)}" width="${round(tw)}" height="24" rx="12" fill="${RED}"/>`;
+        body += `<rect x="${round(lx)}" y="${round(py - 12)}" width="${round(tw)}" height="24" rx="12" fill="${p.red}"/>`;
         body += textEl(lx + tw / 2, py, tag, { fs: 11.5, fw: 800, fill: "#ffffff" });
       } else {
-        body += `<circle cx="${round(px)}" cy="${round(py)}" r="7.5" fill="${p.base}" stroke="#ffffff" stroke-width="2"/>`;
-        body += textEl(px, py - 15, pt.label, { fs: 11, fw: 700, fill: "#334155" });
+        body += `<circle cx="${round(px)}" cy="${round(py)}" r="7.5" fill="${p.base}" stroke="${p.slideBg || '#ffffff'}" stroke-width="2"/>`;
+        body += textEl(px, py - 15, pt.label, { fs: 11, fw: 700, fill: p.ink });
       }
     });
     return wrapSvg(body);
@@ -986,8 +1015,8 @@
         const cy = (y1 + y2) / 2;
         const tag = isMax ? `최대 이탈 -${st.dropPct.toFixed(1)}%` : `전환 ${st.convPct.toFixed(1)}% (-${st.dropPct.toFixed(1)}%)`;
         const tw = estW(tag, 12, 800) + 22;
-        body += `<line x1="${round(cx + wTop / 2 + 8)}" y1="${round(y1 + 6)}" x2="${callX - 8}" y2="${round(cy)}" stroke="${isMax ? RED : GRAY_LIGHT}" stroke-width="${isMax ? 2.4 : 1.5}"/>`;
-        body += `<rect x="${callX}" y="${round(cy - 16)}" width="${round(tw)}" height="32" rx="16" fill="${isMax ? RED : GRAY_BG}" stroke="${isMax ? RED : GRAY_LIGHT}" stroke-width="1"/>`;
+        body += `<line x1="${round(cx + wTop / 2 + 8)}" y1="${round(y1 + 6)}" x2="${callX - 8}" y2="${round(cy)}" stroke="${isMax ? p.red : p.grayLight}" stroke-width="${isMax ? 2.4 : 1.5}"/>`;
+        body += `<rect x="${callX}" y="${round(cy - 16)}" width="${round(tw)}" height="32" rx="16" fill="${isMax ? p.red : p.grayBg}" stroke="${isMax ? p.red : p.grayLight}" stroke-width="1"/>`;
         body += textEl(callX + tw / 2, cy, tag, { fs: 12, fw: 800, fill: isMax ? "#ffffff" : "#334155" });
       }
     });
@@ -1012,27 +1041,27 @@
       deg += sweep;
     });
     body += textEl(cx, cy - 10, fmt(d.total, d.unit), { fs: clamp(24, fs * 2.1, 34), fw: 900, fill: p.deep });
-    body += textEl(cx, cy + 18, "총 합계", { fs: 13, fw: 600, fill: "#64748b" });
+    body += textEl(cx, cy + 18, "총 합계", { fs: 13, fw: 600, fill: p.muted });
 
     // Right breakdown table
     const tx = 610;
     const tw = W - tx - 60;
     const rowH = clamp(44, (H - hdr.topY - 120) / Math.max(items.length, 1), 62);
     const ty0 = cy - (items.length * rowH) / 2;
-    body += textEl(tx + 28, ty0 - 18, "항목", { fs: 12.5, fw: 700, fill: "#64748b", anchor: "start" });
-    body += textEl(tx + tw - 95, ty0 - 18, "금액", { fs: 12.5, fw: 700, fill: "#64748b", anchor: "end" });
-    body += textEl(tx + tw, ty0 - 18, "비중", { fs: 12.5, fw: 700, fill: "#64748b", anchor: "end" });
-    body += `<line x1="${tx}" y1="${round(ty0 - 2)}" x2="${tx + tw}" y2="${round(ty0 - 2)}" stroke="${GRAY_LIGHT}" stroke-width="1.5"/>`;
+    body += textEl(tx + 28, ty0 - 18, "항목", { fs: 12.5, fw: 700, fill: p.muted, anchor: "start" });
+    body += textEl(tx + tw - 95, ty0 - 18, "금액", { fs: 12.5, fw: 700, fill: p.muted, anchor: "end" });
+    body += textEl(tx + tw, ty0 - 18, "비중", { fs: 12.5, fw: 700, fill: p.muted, anchor: "end" });
+    body += `<line x1="${tx}" y1="${round(ty0 - 2)}" x2="${tx + tw}" y2="${round(ty0 - 2)}" stroke="${p.grayLight}" stroke-width="1.5"/>`;
 
     items.forEach((it, idx) => {
       const shade = p.getShade(0.9 - idx * (0.66 / Math.max(items.length - 1, 1)));
       const ry = ty0 + idx * rowH + rowH / 2;
       body += `<rect x="${tx + 2}" y="${round(ry - 8)}" width="16" height="16" rx="4" fill="${shade}"/>`;
-      body += textEl(tx + 28, ry, it.label, { fs: fs + 0.5, fw: 700, fill: "#0f172a", anchor: "start" });
-      body += textEl(tx + tw - 95, ry, fmt(it.value, d.unit), { fs: fs + 0.5, fw: 700, fill: "#334155", anchor: "end" });
+      body += textEl(tx + 28, ry, it.label, { fs: fs + 0.5, fw: 700, fill: p.ink, anchor: "start" });
+      body += textEl(tx + tw - 95, ry, fmt(it.value, d.unit), { fs: fs + 0.5, fw: 700, fill: p.ink, anchor: "end" });
       body += textEl(tx + tw, ry, `${it.pct.toFixed(1)}%`, { fs: fs + 0.5, fw: 800, fill: p.deep, anchor: "end" });
       if (idx < items.length - 1) {
-        body += `<line x1="${tx}" y1="${round(ty0 + (idx + 1) * rowH)}" x2="${tx + tw}" y2="${round(ty0 + (idx + 1) * rowH)}" stroke="${GRAY_BG}" stroke-width="1.2"/>`;
+        body += `<line x1="${tx}" y1="${round(ty0 + (idx + 1) * rowH)}" x2="${tx + tw}" y2="${round(ty0 + (idx + 1) * rowH)}" stroke="${p.grayBg}" stroke-width="1.2"/>`;
       }
     });
     return wrapSvg(body);
@@ -1056,14 +1085,14 @@
     d.seriesNames.forEach((sn, si) => {
       const shade = p.getShade(0.88 - si * (0.64 / Math.max(sCount - 1, 1)));
       body += `<rect x="${lgX}" y="${hdr.topY + 4}" width="16" height="12" rx="3" fill="${shade}"/>`;
-      body += textEl(lgX + 22, hdr.topY + 10, sn, { fs: 12.5, fw: 700, fill: "#334155", anchor: "start" });
+      body += textEl(lgX + 22, hdr.topY + 10, sn, { fs: 12.5, fw: 700, fill: p.ink, anchor: "start" });
       lgX += estW(sn, 12.5, 700) + 46;
     });
 
     [0, 25, 50, 75, 100].forEach((pct) => {
       const y = plotY + plotH - (pct / 100) * plotH;
       body += `<line x1="${plotX}" y1="${round(y)}" x2="${plotX + plotW}" y2="${round(y)}" stroke="${p.grid}" stroke-width="1"/>`;
-      body += textEl(plotX - 12, y, `${pct}%`, { fs: 11.5, fw: 600, fill: "#64748b", anchor: "end" });
+      body += textEl(plotX - 12, y, `${pct}%`, { fs: 11.5, fw: 600, fill: p.muted, anchor: "end" });
     });
 
     d.bars.forEach((bar, idx) => {
@@ -1073,13 +1102,13 @@
         const sh = (pct / 100) * plotH;
         const y = curY - sh;
         const shade = p.getShade(0.88 - si * (0.64 / Math.max(sCount - 1, 1)));
-        body += `<rect x="${round(cx - barW / 2)}" y="${round(y)}" width="${round(barW)}" height="${round(sh)}" fill="${shade}" stroke="#ffffff" stroke-width="1.5"/>`;
+        body += `<rect x="${round(cx - barW / 2)}" y="${round(y)}" width="${round(barW)}" height="${round(sh)}" fill="${shade}" stroke="${p.slideBg || '#ffffff'}" stroke-width="1.5"/>`;
         if (sh >= 22) {
           body += textEl(cx, y + sh / 2, `${pct.toFixed(0)}%`, { fs: clamp(11, fs - 0.5, 14), fw: 800, fill: contrast(shade) });
         }
         curY = y;
       });
-      body += textEl(cx, plotY + plotH + 24, bar.label, { fs: fs + 0.5, fw: 700, fill: "#334155" });
+      body += textEl(cx, plotY + plotH + 24, bar.label, { fs: fs + 0.5, fw: 700, fill: p.ink });
     });
     return wrapSvg(body);
   }
@@ -1104,7 +1133,7 @@
       const cx = padX + c * (cardW + gapX);
       const cy = topY + r * (cardH + gapY);
       body += `<rect x="${round(cx)}" y="${round(cy)}" width="${round(cardW)}" height="${round(cardH)}" rx="10" fill="${p.surface}" stroke="${p.grid}" stroke-width="1.4"/>`;
-      body += textEl(cx + 18, cy + 22, panel.label, { fs: clamp(12.5, fs + 0.5, 15.5), fw: 800, fill: "#0f172a", anchor: "start" });
+      body += textEl(cx + 18, cy + 22, panel.label, { fs: clamp(12.5, fs + 0.5, 15.5), fw: 800, fill: p.ink, anchor: "start" });
       const lastV = panel.values[panel.values.length - 1];
       body += textEl(cx + cardW - 18, cy + 22, fmt(lastV, d.unit), { fs: clamp(12, fs, 15), fw: 800, fill: p.deep, anchor: "end" });
 
@@ -1114,8 +1143,8 @@
       const ph = cardH - 76;
       scale.ticks.forEach((t) => {
         const ty = py + ph - ((t - scale.min) / ((scale.max - scale.min) || 1)) * ph;
-        body += `<line x1="${round(px)}" y1="${round(ty)}" x2="${round(px + pw)}" y2="${round(ty)}" stroke="${GRAY_LIGHT}" stroke-width="0.8"/>`;
-        body += textEl(px - 6, ty, fmt(t), { fs: 9.5, fw: 600, fill: "#64748b", anchor: "end" });
+        body += `<line x1="${round(px)}" y1="${round(ty)}" x2="${round(px + pw)}" y2="${round(ty)}" stroke="${p.grayLight}" stroke-width="0.8"/>`;
+        body += textEl(px - 6, ty, fmt(t), { fs: 9.5, fw: 600, fill: p.muted, anchor: "end" });
       });
 
       const pts = panel.values.map((v, i) => {
@@ -1129,7 +1158,7 @@
       pts.forEach(([x, y], i) => {
         body += `<circle cx="${round(x)}" cy="${round(y)}" r="3.8" fill="${p.dark}"/>`;
         if (d.periods[i]) {
-          body += textEl(x, py + ph + 15, d.periods[i], { fs: 9.5, fw: 600, fill: "#64748b" });
+          body += textEl(x, py + ph + 15, d.periods[i], { fs: 9.5, fw: 600, fill: p.muted });
         }
       });
     });
@@ -1146,7 +1175,7 @@
     const rowH = clamp(48, (H - startY - 40) / Math.max(d.items.length, 1), 84);
 
     let body = hdr.svg;
-    body += textEl(centerX - centerGap / 2 - 18, hdr.topY + 18, `◀ ${d.leftLabel}`, { fs: fs + 1.5, fw: 800, fill: "#64748b", anchor: "end" });
+    body += textEl(centerX - centerGap / 2 - 18, hdr.topY + 18, `◀ ${d.leftLabel}`, { fs: fs + 1.5, fw: 800, fill: p.muted, anchor: "end" });
     body += textEl(centerX + centerGap / 2 + 18, hdr.topY + 18, `${d.rightLabel} ▶`, { fs: fs + 1.5, fw: 800, fill: p.deep, anchor: "start" });
 
     d.items.forEach((it, idx) => {
@@ -1154,17 +1183,17 @@
       const bh = clamp(24, rowH * 0.56, 40);
       const lw = Math.max(4, (it.left / maxVal) * maxBarW);
       const rw = Math.max(4, (it.right / maxVal) * maxBarW);
-      body += `<rect x="${round(centerX - centerGap / 2 - lw)}" y="${round(cy - bh / 2)}" width="${round(lw)}" height="${round(bh)}" rx="4" fill="${GRAY}"/>`;
+      body += `<rect x="${round(centerX - centerGap / 2 - lw)}" y="${round(cy - bh / 2)}" width="${round(lw)}" height="${round(bh)}" rx="4" fill="${p.gray}"/>`;
       body += `<rect x="${round(centerX + centerGap / 2)}" y="${round(cy - bh / 2)}" width="${round(rw)}" height="${round(bh)}" rx="4" fill="${p.base}"/>`;
-      body += textEl(centerX - centerGap / 2 - lw - 10, cy, fmt(it.left, d.unit), { fs: clamp(11.5, fs, 14), fw: 700, fill: "#475569", anchor: "end" });
-      body += textEl(centerX + centerGap / 2 + rw + 10, cy, `${fmt(it.right, d.unit)} (${fmtSigned(it.diff)})`, { fs: clamp(11.5, fs, 14), fw: 800, fill: it.diff >= 0 ? p.deep : RED, anchor: "start" });
-      body += textEl(centerX, cy, it.label, { fs: clamp(12, fs + 0.5, 15.5), fw: 800, fill: "#0f172a" });
+      body += textEl(centerX - centerGap / 2 - lw - 10, cy, fmt(it.left, d.unit), { fs: clamp(11.5, fs, 14), fw: 700, fill: p.muted, anchor: "end" });
+      body += textEl(centerX + centerGap / 2 + rw + 10, cy, `${fmt(it.right, d.unit)} (${fmtSigned(it.diff)})`, { fs: clamp(11.5, fs, 14), fw: 800, fill: it.diff >= 0 ? p.deep : p.red, anchor: "start" });
+      body += textEl(centerX, cy, it.label, { fs: clamp(12, fs + 0.5, 15.5), fw: 800, fill: p.ink });
     });
     return wrapSvg(body);
   }
 
   function drawIcon(iconType, x, y, size, filled, color) {
-    const strokeAttr = filled ? `fill="${color}" stroke="${color}" stroke-width="1"` : `fill="none" stroke="${GRAY}" stroke-width="2" stroke-dasharray="3 2"`;
+    const strokeAttr = filled ? `fill="${color}" stroke="${color}" stroke-width="1"` : `fill="none" stroke="${activeChartPalette?.gray || GRAY}" stroke-width="2" stroke-dasharray="3 2"`;
     if (iconType === "building") {
       return `<rect x="${round(x)}" y="${round(y + 2)}" width="${round(size * 0.82)}" height="${round(size - 2)}" rx="3" ${strokeAttr}/>`;
     }
@@ -1210,7 +1239,7 @@
     let body = hdr.svg;
     d.items.forEach((it, idx) => {
       const cy = startY + idx * rowH + rowH / 2;
-      body += textEl(padL - 20, cy, it.label, { fs: fs + 1, fw: 800, fill: "#0f172a", anchor: "end" });
+      body += textEl(padL - 20, cy, it.label, { fs: fs + 1, fw: 800, fill: p.ink, anchor: "end" });
       const targetIcons = iconCount(it.target);
       const filledIcons = Math.min(targetIcons, Math.round(it.actual / iconUnit));
       for (let i = 0; i < targetIcons; i += 1) {
@@ -1244,31 +1273,31 @@
     scale.ticks.forEach((t) => {
       const y = yLeft(t);
       body += `<line x1="${plotX}" y1="${round(y)}" x2="${plotX + plotW}" y2="${round(y)}" stroke="${p.grid}" stroke-width="1"/>`;
-      body += textEl(plotX - 12, y, fmt(t, d.unit), { fs: 11, fw: 600, fill: "#64748b", anchor: "end" });
+      body += textEl(plotX - 12, y, fmt(t, d.unit), { fs: 11, fw: 600, fill: p.muted, anchor: "end" });
     });
     [0, 20, 40, 60, 80, 100].forEach((pct) => {
       const y = yRight(pct);
-      body += textEl(plotX + plotW + 12, y, `${pct}%`, { fs: 11, fw: pct === 80 ? 800 : 600, fill: pct === 80 ? RED : "#64748b", anchor: "start" });
+      body += textEl(plotX + plotW + 12, y, `${pct}%`, { fs: 11, fw: pct === 80 ? 800 : 600, fill: pct === 80 ? p.red : "#64748b", anchor: "start" });
     });
 
     // 80% threshold line
     const y80 = yRight(80);
-    body += `<line x1="${plotX}" y1="${round(y80)}" x2="${plotX + plotW}" y2="${round(y80)}" stroke="${RED}" stroke-width="2" stroke-dasharray="6 4"/>`;
+    body += `<line x1="${plotX}" y1="${round(y80)}" x2="${plotX + plotW}" y2="${round(y80)}" stroke="${p.red}" stroke-width="2" stroke-dasharray="6 4"/>`;
 
     const linePts = [];
     items.forEach((it, idx) => {
       const cx = plotX + idx * colW + colW / 2;
       const by = yLeft(it.value);
       const isVital = it.cumPct <= 82 || idx === 0;
-      body += `<rect x="${round(cx - barW / 2)}" y="${round(by)}" width="${round(barW)}" height="${round(plotY + plotH - by)}" rx="4" fill="${isVital ? p.base : GRAY_LIGHT}"/>`;
+      body += `<rect x="${round(cx - barW / 2)}" y="${round(by)}" width="${round(barW)}" height="${round(plotY + plotH - by)}" rx="4" fill="${isVital ? p.base : p.grayLight}"/>`;
       body += textEl(cx, by - 12, fmt(it.value, ""), { fs: 11.5, fw: 700, fill: isVital ? p.deep : "#64748b" });
-      body += multiText(cx, plotY + plotH + 24, wrap(it.label, colW - 4, 11.5, 2, 700).lines, { fs: 11.5, fw: 700, fill: "#334155" });
+      body += multiText(cx, plotY + plotH + 24, wrap(it.label, colW - 4, 11.5, 2, 700).lines, { fs: 11.5, fw: 700, fill: p.ink });
       linePts.push([cx, yRight(it.cumPct), it.cumPct]);
     });
 
     body += `<polyline points="${linePts.map(([x, y]) => `${round(x)},${round(y)}`).join(" ")}" fill="none" stroke="${p.deep}" stroke-width="3.2" stroke-linejoin="round"/>`;
     linePts.forEach(([x, y, pct]) => {
-      body += `<circle cx="${round(x)}" cy="${round(y)}" r="5.5" fill="#ffffff" stroke="${p.deep}" stroke-width="2.8"/>`;
+      body += `<circle cx="${round(x)}" cy="${round(y)}" r="5.5" fill="${p.isDark ? p.slideBg : '#ffffff'}" stroke="${p.deep}" stroke-width="2.8"/>`;
       body += textEl(x, y - 15, `${pct.toFixed(0)}%`, { fs: 10.5, fw: 800, fill: p.deep });
     });
     return wrapSvg(body);
@@ -1293,7 +1322,7 @@
     scale.ticks.forEach((t) => {
       const y = yOf(t);
       body += `<line x1="${plotX}" y1="${round(y)}" x2="${plotX + plotW}" y2="${round(y)}" stroke="${p.grid}" stroke-width="1"/>`;
-      body += textEl(plotX - 12, y, fmt(t, d.unit), { fs: 11.5, fw: 600, fill: "#64748b", anchor: "end" });
+      body += textEl(plotX - 12, y, fmt(t, d.unit), { fs: 11.5, fw: 600, fill: p.muted, anchor: "end" });
     });
 
     // Zero gap contiguous bars!
@@ -1301,11 +1330,11 @@
       const x = plotX + idx * bw;
       const y = yOf(b.count);
       const isPeak = b.count === maxC;
-      body += `<rect x="${round(x)}" y="${round(y)}" width="${round(bw)}" height="${round(plotY + plotH - y)}" fill="${isPeak ? p.dark : p.base}" stroke="#ffffff" stroke-width="1.2"/>`;
+      body += `<rect x="${round(x)}" y="${round(y)}" width="${round(bw)}" height="${round(plotY + plotH - y)}" fill="${isPeak ? p.dark : p.base}" stroke="${p.slideBg || '#ffffff'}" stroke-width="1.2"/>`;
       body += textEl(x + bw / 2, y - 13, fmt(b.count, ""), { fs: clamp(11.5, fs, 14), fw: isPeak ? 900 : 700, fill: isPeak ? p.deep : "#334155" });
-      body += textEl(x + bw / 2, plotY + plotH + 22, b.label, { fs: clamp(11, fs - 0.5, 13.5), fw: 700, fill: "#334155" });
+      body += textEl(x + bw / 2, plotY + plotH + 22, b.label, { fs: clamp(11, fs - 0.5, 13.5), fw: 700, fill: p.ink });
     });
-    body += `<line x1="${plotX}" y1="${plotY + plotH}" x2="${plotX + plotW}" y2="${plotY + plotH}" stroke="#0f172a" stroke-width="2"/>`;
+    body += `<line x1="${plotX}" y1="${plotY + plotH}" x2="${plotX + plotW}" y2="${plotY + plotH}" stroke="${p.ink}" stroke-width="2"/>`;
     return wrapSvg(body);
   }
 
@@ -1329,7 +1358,7 @@
     scale.ticks.forEach((t) => {
       const y = yOf(t);
       body += `<line x1="${plotX}" y1="${round(y)}" x2="${plotX + plotW}" y2="${round(y)}" stroke="${t === 0 ? "#0f172a" : p.grid}" stroke-width="${t === 0 ? 1.8 : 1}"/>`;
-      body += textEl(plotX - 12, y, fmt(t, d.unit), { fs: 11.5, fw: 600, fill: "#64748b", anchor: "end" });
+      body += textEl(plotX - 12, y, fmt(t, d.unit), { fs: 11.5, fw: 600, fill: p.muted, anchor: "end" });
     });
 
     steps.forEach((s, idx) => {
@@ -1338,17 +1367,17 @@
       const bot = Math.min(s.from, s.to);
       const by = yOf(top);
       const bh = Math.max(3, yOf(bot) - by);
-      const fill = s.kind === "start" || s.kind === "total" ? p.deep : s.kind === "up" ? p.base : RED;
+      const fill = s.kind === "start" || s.kind === "total" ? p.deep : s.kind === "up" ? p.base : p.red;
 
       body += `<rect x="${round(cx - barW / 2)}" y="${round(by)}" width="${round(barW)}" height="${round(bh)}" rx="4" fill="${fill}"/>`;
       const valText = s.kind === "start" || s.kind === "total" ? fmt(s.value, d.unit) : fmtSigned(s.value, d.unit);
-      body += textEl(cx, by - 13, valText, { fs: clamp(11.5, fs - 0.5, 14), fw: 800, fill: s.kind === "down" ? RED : p.deep });
-      body += textEl(cx, plotY + plotH + 24, wrap(s.label, colW - 6, 12, 1, 700).lines[0], { fs: clamp(11.5, fs, 14), fw: 700, fill: "#334155" });
+      body += textEl(cx, by - 13, valText, { fs: clamp(11.5, fs - 0.5, 14), fw: 800, fill: s.kind === "down" ? p.red : p.deep });
+      body += textEl(cx, plotY + plotH + 24, wrap(s.label, colW - 6, 12, 1, 700).lines[0], { fs: clamp(11.5, fs, 14), fw: 700, fill: p.ink });
 
       if (idx < steps.length - 1) {
         const nx = plotX + (idx + 1) * colW + colW / 2 - barW / 2;
         const connY = yOf(s.to);
-        body += `<line x1="${round(cx + barW / 2)}" y1="${round(connY)}" x2="${round(nx)}" y2="${round(connY)}" stroke="${GRAY}" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+        body += `<line x1="${round(cx + barW / 2)}" y1="${round(connY)}" x2="${round(nx)}" y2="${round(connY)}" stroke="${p.gray}" stroke-width="1.5" stroke-dasharray="4 3"/>`;
       }
     });
     return wrapSvg(body);
@@ -1392,9 +1421,15 @@
       };
     }
     const fontSize = clamp(10, Number(config.fontSize) || 13, 22);
-    const palette = resolvePalette(config.colorTheme || "theme", config.customColor, config.computedAccent);
+    const palette = resolvePalette(config.colorTheme || "theme", config.customColor, config.computedAccent, config.themeContext || null);
     const parsed = parser(rawText);
-    let svg = renderer(parsed, palette, fontSize);
+    activeChartPalette = palette;
+    let svg;
+    try {
+      svg = renderer(parsed, palette, fontSize);
+    } finally {
+      activeChartPalette = null;
+    }
     const warnings = [];
     if (parsed && parsed.__fallback) {
       warnings.push("입력 형식을 해석하지 못해 예시 데이터를 표시합니다.");
@@ -1415,7 +1450,7 @@
   const api = {
     render,
     exportSvgFile: (svg, name) => DiagEngine.exportSvgFile(svg, name),
-    exportPngFile: (svg, name, scale = 2) => DiagEngine.exportPngFile(svg, name, scale)
+    exportPngFile: (svg, name, scale = 2, bgColor = "#ffffff") => DiagEngine.exportPngFile(svg, name, scale, bgColor)
   };
 
   if (typeof window !== "undefined") {

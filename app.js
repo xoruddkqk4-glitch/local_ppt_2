@@ -1399,6 +1399,156 @@ function syncSelectedPageIndices() {
   getSelectedPageIndices();
 }
 
+function normalizeHexColor(input, fallback = "#2563eb") {
+  const raw = String(input || "").trim();
+  const rgbMatch = raw.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgbMatch) {
+    const toH = (v) => clamp(0, Number(v), 255).toString(16).padStart(2, "0");
+    return `#${toH(rgbMatch[1])}${toH(rgbMatch[2])}${toH(rgbMatch[3])}`;
+  }
+  if (!raw.startsWith("#")) return fallback;
+  let hex = raw.slice(1);
+  if (hex.length === 3) hex = hex.split("").map((c) => c + c).join("");
+  if (hex.length === 8) hex = hex.slice(0, 6);
+  if (!/^[0-9a-fA-F]{6}$/.test(hex)) return fallback;
+  return `#${hex.toLowerCase()}`;
+}
+
+function relativeLuminance(hex) {
+  const clean = normalizeHexColor(hex, "#ffffff").slice(1);
+  const lin = (c) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  const r = lin(parseInt(clean.slice(0, 2), 16));
+  const g = lin(parseInt(clean.slice(2, 4), 16));
+  const b = lin(parseInt(clean.slice(4, 6), 16));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function getContrastRatio(hexA, hexB) {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function pickReadableInk(bgHex) {
+  const dark = "#0f172a";
+  const light = "#ffffff";
+  return getContrastRatio(bgHex, light) >= getContrastRatio(bgHex, dark) ? light : dark;
+}
+
+function pickVisibleAccent(palette, bgHex, fallbackInk) {
+  const bg = normalizeHexColor(bgHex, "#ffffff");
+  const candidates = Array.isArray(palette) ? palette : [];
+  for (const raw of candidates) {
+    const hex = normalizeHexColor(raw, "");
+    if (hex && getContrastRatio(hex, bg) >= 2.5) return hex;
+  }
+  return normalizeHexColor(fallbackInk, "#0f172a");
+}
+
+function adjustHexLightness(hex, targetL) {
+  const clean = normalizeHexColor(hex, "#2563eb").slice(1);
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  let h = 0;
+  let s = 0;
+  const l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h /= 6;
+  }
+  const ll = clamp(0, targetL, 100) / 100;
+  const c = (1 - Math.abs(2 * ll - 1)) * s;
+  const x = c * (1 - Math.abs(((h * 6) % 2) - 1));
+  const m = ll - c / 2;
+  let nr = 0, ng = 0, nb = 0;
+  const hh = h * 360;
+  if (hh < 60) { nr = c; ng = x; }
+  else if (hh < 120) { nr = x; ng = c; }
+  else if (hh < 180) { ng = c; nb = x; }
+  else if (hh < 240) { ng = x; nb = c; }
+  else if (hh < 300) { nr = x; nb = c; }
+  else { nr = c; nb = x; }
+  const toH = (v) => clamp(0, Math.round((v + m) * 255), 255).toString(16).padStart(2, "0");
+  return `#${toH(nr)}${toH(ng)}${toH(nb)}`;
+}
+
+function ensureVisibleOnLight(hex, fallback = "#334155") {
+  const norm = normalizeHexColor(hex, fallback);
+  if (getContrastRatio(norm, "#f8fafc") >= 2.2) return norm;
+  // 밝은 노랑/크림/흰색 썸네일 색상이 묻히지 않도록 색상(hue)을 유지한 채 명도를 낮춘다.
+  for (let l = 48; l >= 20; l -= 6) {
+    const darker = adjustHexLightness(norm, l);
+    if (getContrastRatio(darker, "#f8fafc") >= 2.6) return darker;
+  }
+  return fallback;
+}
+
+const SHARP_DESIGN_IDS = new Set([
+  "brutal", "controlled-brutal", "functional-bauhaus",
+  "8-bit-orbit", "retro-windows", "block-frame", "bold-poster", "peoples-platform",
+  "broadside", "studio", "raw-grid", "neo-grid-bold",
+  "swiss", "swiss-grid", "biennale-yellow", "cobalt-grid"
+]);
+
+const DESIGN_CUSTOM_INK = {
+  "cobalt-grid": "#1F2BE0"
+};
+
+function getResolvedStageTheme() {
+  const designId = state.design || "bauhaus";
+  const designMeta = designs[designId] || window.PptDesigns?.[designId] || {};
+  const [rawC1, rawC2, rawC3] = getCurrentPalette();
+  const c1 = normalizeHexColor(rawC1, "#e11d48");
+  const c2 = normalizeHexColor(rawC2, "#2563eb");
+  const c3 = normalizeHexColor(rawC3, "#f59e0b");
+  const slideBg = normalizeHexColor(designMeta.slideBg || "#ffffff", "#ffffff");
+  const cleanBg = slideBg.slice(1);
+  const r = parseInt(cleanBg.slice(0, 2), 16) || 0;
+  const g = parseInt(cleanBg.slice(2, 4), 16) || 0;
+  const b = parseInt(cleanBg.slice(4, 6), 16) || 0;
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  const isDark = typeof designMeta.isDark === "boolean" ? designMeta.isDark : lum < 115;
+  const inkHex = DESIGN_CUSTOM_INK[designId] || (isDark ? "#f8fafc" : "#151515");
+  const mutedHex = isDark ? "#cbd5e1" : "#475569";
+  const accentVisible = pickVisibleAccent([c1, c2, c3], slideBg, inkHex);
+  const titleFont = designMeta.kt ? `'${designMeta.kt}', 'Pretendard', sans-serif` : "'Pretendard', 'Malgun Gothic', sans-serif";
+  const bodyFont = designMeta.kb ? `'${designMeta.kb}', 'Pretendard', sans-serif` : "'Pretendard', 'Malgun Gothic', sans-serif";
+  const isSharp = SHARP_DESIGN_IDS.has(designId);
+  return {
+    designId,
+    slideBg,
+    isDark,
+    ink: inkHex,
+    inkHex,
+    muted: isDark ? "rgba(248, 250, 252, 0.72)" : "rgba(15, 23, 42, 0.65)",
+    mutedHex,
+    surface: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(255, 255, 255, 0.92)",
+    surfaceAlt: isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(15, 23, 42, 0.04)",
+    border: isDark ? "rgba(248, 250, 252, 0.22)" : "rgba(15, 23, 42, 0.18)",
+    grid: isDark ? "rgba(248, 250, 252, 0.18)" : "rgba(15, 23, 42, 0.14)",
+    palette: [c1, c2, c3],
+    accentVisible,
+    titleFont,
+    bodyFont,
+    titleWeight: designMeta.wt || "700",
+    bodyWeight: designMeta.wb || "400",
+    radiusScale: isSharp ? 0 : 1,
+    enableShadow: !isSharp
+  };
+}
+
 function getCurrentPalette() {
   if (Array.isArray(state.customPalette) && state.customPalette.length === 3) {
     return state.customPalette;
@@ -1411,10 +1561,16 @@ function getCurrentPalette() {
 }
 
 function applyThemePalette() {
-  const [c1, c2, c3] = getCurrentPalette();
+  const [rawC1, rawC2, rawC3] = getCurrentPalette();
+  const c1 = normalizeHexColor(rawC1, "#e11d48");
+  const c2 = normalizeHexColor(rawC2, "#2563eb");
+  const c3 = normalizeHexColor(rawC3, "#f59e0b");
   document.body.style.setProperty("--content-accent", c1);
   document.body.style.setProperty("--content-accent-2", c2);
   document.body.style.setProperty("--content-accent-3", c3);
+  document.body.style.setProperty("--thumb-accent-1", ensureVisibleOnLight(c1, "#2563eb"));
+  document.body.style.setProperty("--thumb-accent-2", ensureVisibleOnLight(c2, "#3b82f6"));
+  document.body.style.setProperty("--thumb-accent-3", ensureVisibleOnLight(c3, "#64748b"));
 
   const designMeta = designs[state.design] || window.PptDesigns?.[state.design];
   if (designMeta) {
@@ -1445,36 +1601,66 @@ function applyThemePalette() {
       fontStyle.textContent = "";
     }
 
-    const titleFont = designMeta.kt ? `'${designMeta.kt}', sans-serif` : "inherit";
-    const bodyFont = designMeta.kb ? `'${designMeta.kb}', sans-serif` : "inherit";
-    const titleWeight = designMeta.wt || "700";
-    const bodyWeight = designMeta.wb || "400";
+    const theme = getResolvedStageTheme();
     const stageBg = designMeta.stageBg || "#ffffff";
-    const slideBg = designMeta.slideBg || "#ffffff";
+    const slideBg = theme.slideBg;
+    const isDark = theme.isDark;
+    const inkHex = theme.inkHex;
+    const accentVisible = theme.accentVisible;
 
     const root = document.documentElement;
-    root.style.setProperty("--theme-title-font", titleFont);
-    root.style.setProperty("--theme-body-font", bodyFont);
-    root.style.setProperty("--theme-title-weight", titleWeight);
-    root.style.setProperty("--theme-body-weight", bodyWeight);
+    root.style.setProperty("--theme-title-font", theme.titleFont);
+    root.style.setProperty("--theme-body-font", theme.bodyFont);
+    root.style.setProperty("--theme-title-weight", theme.titleWeight);
+    root.style.setProperty("--theme-body-weight", theme.bodyWeight);
     root.style.setProperty("--stage-bg", stageBg);
     root.style.setProperty("--slide-bg", slideBg);
 
-    const hex = (slideBg || "").replace("#", "");
-    const r = parseInt(hex.slice(0, 2), 16) || 0;
-    const g = parseInt(hex.slice(2, 4), 16) || 0;
-    const b = parseInt(hex.slice(4, 6), 16) || 0;
-    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    const isDark = lum < 130;
+    const surfaceCard = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(255, 255, 255, 0.92)";
+    const surfaceCardAlt = isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(15, 23, 42, 0.04)";
+    const surfacePanel = isDark
+      ? `color-mix(in srgb, ${accentVisible} 18%, rgba(255, 255, 255, 0.06))`
+      : `color-mix(in srgb, ${accentVisible} 11%, ${slideBg})`;
+    const surfaceBorder = theme.border;
+    const surfaceBorderStrong = isDark ? "rgba(248, 250, 252, 0.45)" : inkHex;
+    const surfaceSubtle = isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.08)";
+
+    document.body.style.setProperty("--accent-visible", accentVisible);
+    document.body.style.setProperty("--accent-1-ink", pickReadableInk(c1));
+    document.body.style.setProperty("--accent-2-ink", pickReadableInk(c2));
+    document.body.style.setProperty("--accent-3-ink", pickReadableInk(c3));
+    document.body.style.setProperty("--accent-visible-ink", pickReadableInk(accentVisible));
+    document.body.style.setProperty("--ink-on-ink", pickReadableInk(inkHex));
 
     if (typeof stage !== "undefined" && stage) {
       stage.dataset.design = state.design;
       stage.classList.toggle("is-dark-theme", isDark);
       stage.style.setProperty("--stage-bg", stageBg);
       stage.style.setProperty("--slide-bg", slideBg);
-      stage.style.setProperty("--ink", isDark ? "#f8fafc" : "#151515");
+      stage.style.setProperty("--ink", inkHex);
+      stage.style.setProperty("--ink-muted", theme.muted);
       stage.style.setProperty("--paper", slideBg);
-      stage.style.background = slideBg;
+      stage.style.setProperty("--content-accent", c1);
+      stage.style.setProperty("--content-accent-2", c2);
+      stage.style.setProperty("--content-accent-3", c3);
+      stage.style.setProperty("--accent-visible", accentVisible);
+      stage.style.setProperty("--accent-1-ink", pickReadableInk(c1));
+      stage.style.setProperty("--accent-2-ink", pickReadableInk(c2));
+      stage.style.setProperty("--accent-3-ink", pickReadableInk(c3));
+      stage.style.setProperty("--accent-visible-ink", pickReadableInk(accentVisible));
+      stage.style.setProperty("--ink-on-ink", pickReadableInk(inkHex));
+      // 레거시 테마/표/차트 변수를 스테이지 범위에서만 현재 팔레트에 동기화(에디터 UI 오염 방지)
+      stage.style.setProperty("--red", c1);
+      stage.style.setProperty("--blue", c2);
+      stage.style.setProperty("--yellow", c3);
+      stage.style.setProperty("--surface-card", surfaceCard);
+      stage.style.setProperty("--surface-card-alt", surfaceCardAlt);
+      stage.style.setProperty("--surface-panel", surfacePanel);
+      stage.style.setProperty("--surface-border", surfaceBorder);
+      stage.style.setProperty("--surface-border-strong", surfaceBorderStrong);
+      stage.style.setProperty("--surface-subtle", surfaceSubtle);
+      // background 단축 속성이 CSS 배경 패턴/그라데이션을 지우지 않도록 backgroundColor만 갱신한다.
+      stage.style.backgroundColor = slideBg;
     }
   }
 }
@@ -3186,7 +3372,7 @@ function addCompareSummaryLayout(page) {
   addLayoutBanner(page, "비교 결과 또는 결론을 입력하세요", 77, 11);
 }
 
-const DEFAULT_PLACEHOLDER_IMAGE = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='800' height='450' viewBox='0 0 800 450'><rect width='100%' height='100%' fill='%23f8fafc' rx='8'/><rect x='8' y='8' width='784' height='434' fill='none' stroke='%23cbd5e1' stroke-width='4' stroke-dasharray='12,8' rx='6'/><g transform='translate(400,200)' text-anchor='middle'><circle cx='0' cy='-20' r='50' fill='%23e2e8f0'/><path d='M-25,-35 h50 a5,5 0 0 1 5,5 v30 a5,5 0 0 1 -5,5 h-50 a5,5 0 0 1 -5,-5 v-30 a5,5 0 0 1 5,-5 Z M-10,-25 a8,8 0 1 0 0,16 a8,8 0 1 0 0,-16 Z M-20,5 L-5,-10 L8,3 L18,-7 L25,5 Z' fill='%2364748b'/><text x='0' y='65' font-size='24' font-weight='800' fill='%23334155' font-family='sans-serif'>🖼️ 이미지 더블클릭 또는 파일 드래그 앤 드롭</text><text x='0' y='95' font-size='18' font-weight='600' fill='%2394a3b8' font-family='sans-serif'>클릭하여 사진 파일(PNG, JPG, WebP) 교체</text></g></svg>";
+const DEFAULT_PLACEHOLDER_IMAGE = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='800' height='450' viewBox='0 0 800 450'><rect width='100%' height='100%' fill='rgba(148,163,184,0.12)' rx='8'/><rect x='8' y='8' width='784' height='434' fill='none' stroke='rgba(100,116,139,0.55)' stroke-width='4' stroke-dasharray='12,8' rx='6'/><g transform='translate(400,200)' text-anchor='middle'><circle cx='0' cy='-20' r='50' fill='rgba(148,163,184,0.28)'/><path d='M-25,-35 h50 a5,5 0 0 1 5,5 v30 a5,5 0 0 1 -5,5 h-50 a5,5 0 0 1 -5,-5 v-30 a5,5 0 0 1 5,-5 Z M-10,-25 a8,8 0 1 0 0,16 a8,8 0 1 0 0,-16 Z M-20,5 L-5,-10 L8,3 L18,-7 L25,5 Z' fill='rgba(100,116,139,0.85)'/><text x='0' y='65' font-size='24' font-weight='800' fill='%2364748b' font-family='sans-serif'>이미지 더블클릭 또는 파일 드래그 앤 드롭</text><text x='0' y='95' font-size='18' font-weight='600' fill='%2394a3b8' font-family='sans-serif'>클릭하여 사진 파일(PNG, JPG, WebP) 교체</text></g></svg>";
 
 function createImageObject(x, y, w, h, src = DEFAULT_PLACEHOLDER_IMAGE, name = "메인 이미지") {
   return {
@@ -3720,7 +3906,8 @@ function getReportChartRenderResult(object) {
       fontSize: cfg.fontSize || 13,
       colorTheme: cfg.colorTheme || "theme",
       customColor: cfg.customColor || "#2563eb",
-      computedAccent: getResolvedStageAccentColor()
+      computedAccent: getResolvedStageAccentColor(),
+      themeContext: getResolvedStageTheme()
     });
   } catch (err) {
     // 렌더 예외 하나로 슬라이드 전체 화면이 멈추지 않도록 오류 안내 SVG를 돌려준다.
@@ -3734,8 +3921,9 @@ function exportSvgPngSafely(engine, svg, fileName) {
     showSaveToast("⚠️ PNG 내보내기 기능을 불러오지 못했습니다.");
     return;
   }
+  const bgColor = getResolvedStageTheme()?.slideBg || "#ffffff";
   Promise.resolve()
-    .then(() => engine.exportPngFile(svg, fileName, 2))
+    .then(() => engine.exportPngFile(svg, fileName, 2, bgColor))
     .catch((err) => {
       console.error("PNG export error:", err);
       showSaveToast("⚠️ PNG 파일을 만들지 못했습니다. SVG로 내보내기를 사용해 보세요.");
@@ -3984,7 +4172,8 @@ function getSvgDiagramRenderResult(object) {
       fontSize: cfg.fontSize || 13,
       colorTheme: cfg.colorTheme || "theme",
       customColor: cfg.customColor || "#2563eb",
-      computedAccent: getResolvedStageAccentColor()
+      computedAccent: getResolvedStageAccentColor(),
+      themeContext: getResolvedStageTheme()
     });
   } catch (err) {
     console.error("SVG diagram render error:", err);
@@ -7257,8 +7446,8 @@ function applyTextObjectStyle(text, object, wrapper) {
   }
 
   if (["bullet-item", "cover-item"].includes(object.role)) {
-    const level = clamp(1, Number(object.bulletLevel) || 1, 4);
-    text.style.setProperty("--hierarchy-scale", [1, .88, .76, .66][level - 1]);
+    const level = clamp(1, Number(object.bulletLevel) || 1, 5);
+    text.style.setProperty("--hierarchy-scale", [1, .88, .76, .66, .58][level - 1]);
   } else {
     text.style.removeProperty("--hierarchy-scale");
   }
@@ -7332,11 +7521,13 @@ function applyTextObjectStyle(text, object, wrapper) {
 }
 
 function applyImageObjectStyle(image, object, wrapper) {
-  const width = (object.borderWidth !== undefined && object.borderWidth !== null) ? Number(object.borderWidth) : 0;
-  const style = object.borderStyle || (width > 0 ? "solid" : "none");
+  const hasExplicitBorder = object.borderWidth !== undefined && object.borderWidth !== null;
+  const width = hasExplicitBorder ? Number(object.borderWidth) : 0;
+  const style = object.borderStyle || (width > 0 ? "solid" : "");
   const color = object.borderColor || "#0f172a";
 
-  if (width === 0 || style === "none") {
+  if (style === "none" || (object.isCustomBorderWidth && width === 0)) {
+    // 사용자가 테두리 없음/두께 0을 명시적으로 지정한 경우에만 테마 프레임까지 숨긴다.
     wrapper.style.setProperty("border", "none", "important");
     wrapper.style.setProperty("box-shadow", "none", "important");
     image.style.setProperty("border", "none", "important");
@@ -7348,8 +7539,12 @@ function applyImageObjectStyle(image, object, wrapper) {
     image.style.setProperty("border", `${width}px ${style} ${color}`, "important");
     image.style.setProperty("box-sizing", "border-box", "important");
   } else {
-    wrapper.style.setProperty("border", "none", "important");
-    image.style.setProperty("border", "none", "important");
+    // 기본 상태에서는 인라인 덮어쓰기를 제거해 테마별 .object-image 프레임을 존중한다.
+    wrapper.style.removeProperty("border");
+    wrapper.style.removeProperty("box-shadow");
+    image.style.removeProperty("border");
+    image.style.removeProperty("outline");
+    image.style.removeProperty("box-shadow");
   }
 }
 
@@ -8338,7 +8533,15 @@ function renderLineChart(container, data, filled) {
 }
 
 function renderPieChart(container, data, isDonut = false) {
-  const colors = ["#2b74ff", "#ef7f7a", "#f0c843", "#6f9f7b", "#8d72c7", "#56a9a6"];
+  const [c1, c2, c3] = getCurrentPalette().map((c) => normalizeHexColor(c, "#2563eb"));
+  const colors = [
+    c1,
+    c2,
+    c3,
+    adjustHexLightness(c1, 62),
+    adjustHexLightness(c2, 62),
+    adjustHexLightness(c3, 42)
+  ];
   const total = Math.max(data.reduce((sum, item) => sum + item.value, 0), 1);
   let cursor = 0;
   const slices = data.map((item, index) => {
@@ -9928,8 +10131,8 @@ function renderConnections(page) {
     renderTimelinePath(page, stage);
   }
 
-  if (["process", "cycle", "chain", "ribbonArrow"].includes(variant)) {
-    const nodes = page.objects.filter((object) => object.item || object.node || object.role === "diagram-node" || object.role === "chain-node" || object.role === "cycle-node" || object.role === "ribbon-step").sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));
+  if (["process", "cycle", "chain"].includes(variant)) {
+    const nodes = page.objects.filter((object) => object.item || object.node || object.role === "diagram-node" || object.role === "chain-node" || object.role === "cycle-node").sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));
     nodes.forEach((node, index) => {
       const next = nodes[index + 1] || (variant === "cycle" ? nodes[0] : null);
       if (next) drawConnection(node, next, stage);
@@ -10022,8 +10225,6 @@ function drawConnection(from, to, targetContainer = stage) {
   line.style.top = `${fromY}%`;
   line.style.width = `${length}%`;
   line.style.transform = `rotate(${angle}deg)`;
-  line.style.backgroundColor = "var(--content-accent, #2563eb)";
-  line.style.height = "3px";
   line.style.zIndex = "1";
 
   const toAnim = getObjectAnim(to);
@@ -10274,30 +10475,30 @@ function populateVariantSelects() {
     </button>
     <button class="layout-variant-button" type="button" data-template-id="mindmap" aria-pressed="false" aria-label="마인드맵">
       <span class="diagram-thumbnail mindmap-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-        <line x1="38" y1="25" x2="28" y2="14" stroke="#e11d48" stroke-width="2" stroke-linecap="round"/>
-        <line x1="15" y1="11" x2="9" y2="7" stroke="#e11d48" stroke-width="1.5" stroke-linecap="round"/>
-        <line x1="15" y1="14" x2="9" y2="17" stroke="#e11d48" stroke-width="1.5" stroke-linecap="round"/>
-        <line x1="38" y1="31" x2="28" y2="42" stroke="#e11d48" stroke-width="2" stroke-linecap="round"/>
-        <line x1="15" y1="43" x2="9" y2="47" stroke="#e11d48" stroke-width="1.5" stroke-linecap="round"/>
-        <line x1="50" y1="21" x2="50" y2="11" stroke="#e11d48" stroke-width="2" stroke-linecap="round"/>
-        <line x1="62" y1="25" x2="72" y2="14" stroke="#e11d48" stroke-width="2" stroke-linecap="round"/>
-        <line x1="85" y1="11" x2="91" y2="7" stroke="#e11d48" stroke-width="1.5" stroke-linecap="round"/>
-        <line x1="62" y1="31" x2="72" y2="42" stroke="#e11d48" stroke-width="2" stroke-linecap="round"/>
-        <line x1="85" y1="40" x2="91" y2="37" stroke="#e11d48" stroke-width="1.5" stroke-linecap="round"/>
-        <line x1="85" y1="44" x2="91" y2="48" stroke="#e11d48" stroke-width="1.5" stroke-linecap="round"/>
-        <rect x="38" y="21" width="24" height="14" rx="3.5" fill="#e11d48"/>
+        <line x1="38" y1="25" x2="28" y2="14" stroke="var(--thumb-accent-1, #e11d48)" stroke-width="2" stroke-linecap="round"/>
+        <line x1="15" y1="11" x2="9" y2="7" stroke="var(--thumb-accent-1, #e11d48)" stroke-width="1.5" stroke-linecap="round"/>
+        <line x1="15" y1="14" x2="9" y2="17" stroke="var(--thumb-accent-1, #e11d48)" stroke-width="1.5" stroke-linecap="round"/>
+        <line x1="38" y1="31" x2="28" y2="42" stroke="var(--thumb-accent-1, #e11d48)" stroke-width="2" stroke-linecap="round"/>
+        <line x1="15" y1="43" x2="9" y2="47" stroke="var(--thumb-accent-1, #e11d48)" stroke-width="1.5" stroke-linecap="round"/>
+        <line x1="50" y1="21" x2="50" y2="11" stroke="var(--thumb-accent-1, #e11d48)" stroke-width="2" stroke-linecap="round"/>
+        <line x1="62" y1="25" x2="72" y2="14" stroke="var(--thumb-accent-1, #e11d48)" stroke-width="2" stroke-linecap="round"/>
+        <line x1="85" y1="11" x2="91" y2="7" stroke="var(--thumb-accent-1, #e11d48)" stroke-width="1.5" stroke-linecap="round"/>
+        <line x1="62" y1="31" x2="72" y2="42" stroke="var(--thumb-accent-1, #e11d48)" stroke-width="2" stroke-linecap="round"/>
+        <line x1="85" y1="40" x2="91" y2="37" stroke="var(--thumb-accent-1, #e11d48)" stroke-width="1.5" stroke-linecap="round"/>
+        <line x1="85" y1="44" x2="91" y2="48" stroke="var(--thumb-accent-1, #e11d48)" stroke-width="1.5" stroke-linecap="round"/>
+        <rect x="38" y="21" width="24" height="14" rx="3.5" fill="var(--thumb-accent-1, #e11d48)"/>
         <rect x="43" y="27" width="14" height="2" rx="1" fill="#ffffff" opacity="0.9"/>
-        <rect x="43" y="4" width="14" height="8" rx="2.5" fill="#2563eb"/>
-        <rect x="15" y="8" width="14" height="9" rx="2.5" fill="#2563eb"/>
-        <rect x="15" y="38" width="14" height="9" rx="2.5" fill="#2563eb"/>
-        <rect x="71" y="8" width="14" height="9" rx="2.5" fill="#2563eb"/>
-        <rect x="71" y="38" width="14" height="9" rx="2.5" fill="#2563eb"/>
-        <rect x="2" y="4" width="8" height="5" rx="1.5" fill="#f59e0b"/>
-        <rect x="2" y="15" width="8" height="5" rx="1.5" fill="#f59e0b"/>
-        <rect x="2" y="45" width="8" height="5" rx="1.5" fill="#f59e0b"/>
-        <rect x="90" y="4" width="8" height="5" rx="1.5" fill="#f59e0b"/>
-        <rect x="90" y="34" width="8" height="5" rx="1.5" fill="#f59e0b"/>
-        <rect x="90" y="46" width="8" height="5" rx="1.5" fill="#f59e0b"/>
+        <rect x="43" y="4" width="14" height="8" rx="2.5" fill="var(--thumb-accent-1, #2563eb)"/>
+        <rect x="15" y="8" width="14" height="9" rx="2.5" fill="var(--thumb-accent-1, #2563eb)"/>
+        <rect x="15" y="38" width="14" height="9" rx="2.5" fill="var(--thumb-accent-1, #2563eb)"/>
+        <rect x="71" y="8" width="14" height="9" rx="2.5" fill="var(--thumb-accent-1, #2563eb)"/>
+        <rect x="71" y="38" width="14" height="9" rx="2.5" fill="var(--thumb-accent-1, #2563eb)"/>
+        <rect x="2" y="4" width="8" height="5" rx="1.5" fill="var(--thumb-accent-3, #f59e0b)"/>
+        <rect x="2" y="15" width="8" height="5" rx="1.5" fill="var(--thumb-accent-3, #f59e0b)"/>
+        <rect x="2" y="45" width="8" height="5" rx="1.5" fill="var(--thumb-accent-3, #f59e0b)"/>
+        <rect x="90" y="4" width="8" height="5" rx="1.5" fill="var(--thumb-accent-3, #f59e0b)"/>
+        <rect x="90" y="34" width="8" height="5" rx="1.5" fill="var(--thumb-accent-3, #f59e0b)"/>
+        <rect x="90" y="46" width="8" height="5" rx="1.5" fill="var(--thumb-accent-3, #f59e0b)"/>
       </svg></span>
       <span class="layout-variant-name">마인드맵</span>
     </button>
@@ -10388,16 +10589,16 @@ function getDiagramThumbnailMarkup(variant) {
     funnel: `<span class="diagram-thumbnail funnel-thumb">${node.repeat(4)}</span>`,
     venn: `<span class="diagram-thumbnail venn-thumb">${node.repeat(3)}</span>`,
     target: `<span class="diagram-thumbnail target-thumb">${node.repeat(4)}</span>`,
-    connectedCircles: `<span class="diagram-thumbnail connected-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><line x1="50" y1="28" x2="23" y2="15" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round"/><line x1="50" y1="28" x2="77" y2="15" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round"/><line x1="50" y1="28" x2="23" y2="41" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round"/><line x1="50" y1="28" x2="77" y2="41" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round"/><circle cx="50" cy="28" r="11" fill="#2563eb" stroke="#dbeafe" stroke-width="2"/><circle cx="50" cy="28" r="4.5" fill="#ffffff"/><circle cx="23" cy="15" r="8" fill="#ffffff" stroke="#2563eb" stroke-width="2.5"/><circle cx="77" cy="15" r="8" fill="#ffffff" stroke="#2563eb" stroke-width="2.5"/><circle cx="23" cy="41" r="8" fill="#ffffff" stroke="#2563eb" stroke-width="2.5"/><circle cx="77" cy="41" r="8" fill="#ffffff" stroke="#2563eb" stroke-width="2.5"/></svg></span>`,
-    quadrant: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="14" y="6" width="36" height="22" fill="#dbeafe"/><rect x="50" y="6" width="36" height="22" fill="#93c5fd"/><rect x="14" y="28" width="36" height="22" fill="#f8fafc"/><rect x="50" y="28" width="36" height="22" fill="#eff6ff"/><line x1="14" y1="28" x2="88" y2="28" stroke="#1e3a8a" stroke-width="1.8"/><line x1="50" y1="50" x2="50" y2="4" stroke="#1e3a8a" stroke-width="1.8"/><circle cx="72" cy="14" r="3" fill="#1e3a8a"/><circle cx="30" cy="17" r="3" fill="#2563eb"/><circle cx="68" cy="39" r="3" fill="#60a5fa"/><circle cx="28" cy="41" r="3" fill="#93c5fd"/></svg></span>`,
+    connectedCircles: `<span class="diagram-thumbnail connected-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><line x1="50" y1="28" x2="23" y2="15" stroke="var(--thumb-accent-2, #3b82f6)" stroke-width="2.5" stroke-linecap="round"/><line x1="50" y1="28" x2="77" y2="15" stroke="var(--thumb-accent-2, #3b82f6)" stroke-width="2.5" stroke-linecap="round"/><line x1="50" y1="28" x2="23" y2="41" stroke="var(--thumb-accent-2, #3b82f6)" stroke-width="2.5" stroke-linecap="round"/><line x1="50" y1="28" x2="77" y2="41" stroke="var(--thumb-accent-2, #3b82f6)" stroke-width="2.5" stroke-linecap="round"/><circle cx="50" cy="28" r="11" fill="var(--thumb-accent-1, #2563eb)" stroke="color-mix(in srgb, var(--thumb-accent-1, #2563eb) 18%, #ffffff)" stroke-width="2"/><circle cx="50" cy="28" r="4.5" fill="#ffffff"/><circle cx="23" cy="15" r="8" fill="#ffffff" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="2.5"/><circle cx="77" cy="15" r="8" fill="#ffffff" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="2.5"/><circle cx="23" cy="41" r="8" fill="#ffffff" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="2.5"/><circle cx="77" cy="41" r="8" fill="#ffffff" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="2.5"/></svg></span>`,
+    quadrant: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="14" y="6" width="36" height="22" fill="color-mix(in srgb, var(--thumb-accent-1, #2563eb) 18%, #ffffff)"/><rect x="50" y="6" width="36" height="22" fill="color-mix(in srgb, var(--thumb-accent-2, #3b82f6) 45%, #ffffff)"/><rect x="14" y="28" width="36" height="22" fill="#f8fafc"/><rect x="50" y="28" width="36" height="22" fill="color-mix(in srgb, var(--thumb-accent-1, #2563eb) 10%, #ffffff)"/><line x1="14" y1="28" x2="88" y2="28" stroke="var(--thumb-accent-1, #1e3a8a)" stroke-width="1.8"/><line x1="50" y1="50" x2="50" y2="4" stroke="var(--thumb-accent-1, #1e3a8a)" stroke-width="1.8"/><circle cx="72" cy="14" r="3" fill="var(--thumb-accent-1, #1e3a8a)"/><circle cx="30" cy="17" r="3" fill="var(--thumb-accent-1, #2563eb)"/><circle cx="68" cy="39" r="3" fill="var(--thumb-accent-2, #60a5fa)"/><circle cx="28" cy="41" r="3" fill="color-mix(in srgb, var(--thumb-accent-2, #3b82f6) 45%, #ffffff)"/></svg></span>`,
     vs: `<span class="diagram-thumbnail vs-thumb">${node}<b>VS</b>${node}</span>`,
-    flowchart: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><line x1="22" y1="28" x2="36" y2="28" stroke="#1e3a8a" stroke-width="1.8"/><line x1="58" y1="28" x2="76" y2="16" stroke="#2563eb" stroke-width="1.6"/><line x1="58" y1="28" x2="76" y2="40" stroke="#64748b" stroke-width="1.6" stroke-dasharray="3 2"/><rect x="4" y="21" width="18" height="14" rx="7" fill="#1d4ed8"/><polygon points="47,14 61,28 47,42 33,28" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.8"/><rect x="74" y="9" width="22" height="13" rx="3" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/><rect x="74" y="34" width="22" height="13" rx="6.5" fill="#1e293b"/></svg></span>`,
-    mindmapSvg: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><path d="M50 28 C36 28 32 14 20 14 M50 28 C36 28 32 42 20 42 M50 28 C64 28 68 14 80 14 M50 28 C64 28 68 42 80 42" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round"/><rect x="37" y="21" width="26" height="14" rx="5" fill="#1e3a8a"/><rect x="6" y="9" width="18" height="10" rx="3" fill="#3b82f6"/><rect x="6" y="37" width="18" height="10" rx="3" fill="#60a5fa"/><rect x="76" y="9" width="18" height="10" rx="3" fill="#3b82f6"/><rect x="76" y="37" width="18" height="10" rx="3" fill="#60a5fa"/></svg></span>`,
-    swimlane: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="4" y="6" width="92" height="14" fill="#eff6ff" stroke="#cbd5e1"/><rect x="4" y="20" width="92" height="15" fill="#ffffff" stroke="#cbd5e1"/><rect x="4" y="35" width="92" height="15" fill="#eff6ff" stroke="#cbd5e1"/><rect x="4" y="6" width="18" height="44" fill="#1e3a8a"/><path d="M40 13 L50 27 L70 27 L78 42" fill="none" stroke="#1e3a8a" stroke-width="1.6"/><rect x="26" y="9" width="16" height="8" rx="2" fill="#2563eb"/><rect x="48" y="23" width="22" height="8" rx="2" fill="#3b82f6"/><rect x="72" y="38" width="19" height="8" rx="2" fill="#1d4ed8"/></svg></span>`,
-    gantt: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="4" y="6" width="92" height="44" rx="3" fill="#f8fafc" stroke="#cbd5e1"/><line x1="26" y1="6" x2="26" y2="50" stroke="#cbd5e1"/><line x1="49" y1="6" x2="49" y2="50" stroke="#e2e8f0"/><line x1="72" y1="6" x2="72" y2="50" stroke="#e2e8f0"/><rect x="30" y="13" width="24" height="6" rx="3" fill="#1d4ed8"/><rect x="42" y="25" width="32" height="6" rx="3" fill="#3b82f6"/><rect x="60" y="37" width="28" height="6" rx="3" fill="#60a5fa"/><line x1="56" y1="4" x2="56" y2="52" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="3 2"/></svg></span>`,
-    fishbone: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><line x1="8" y1="28" x2="76" y2="28" stroke="#1e3a8a" stroke-width="2.4"/><line x1="22" y1="10" x2="34" y2="28" stroke="#2563eb" stroke-width="1.8"/><line x1="44" y1="10" x2="56" y2="28" stroke="#2563eb" stroke-width="1.8"/><line x1="26" y1="46" x2="38" y2="28" stroke="#2563eb" stroke-width="1.8"/><line x1="50" y1="46" x2="62" y2="28" stroke="#2563eb" stroke-width="1.8"/><line x1="16" y1="18" x2="27" y2="18" stroke="#60a5fa" stroke-width="1.4"/><line x1="40" y1="38" x2="55" y2="38" stroke="#60a5fa" stroke-width="1.4"/><rect x="74" y="18" width="22" height="20" rx="5" fill="#1e3a8a"/></svg></span>`,
-    treemap: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="4" y="4" width="52" height="48" rx="3" fill="#1e3a8a"/><rect x="58" y="4" width="38" height="26" rx="3" fill="#2563eb"/><rect x="58" y="32" width="22" height="20" rx="3" fill="#60a5fa"/><rect x="82" y="32" width="14" height="20" rx="3" fill="#bfdbfe"/></svg></span>`,
-    sankey: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><path d="M14 8 C42 8 42 16 86 10 L86 24 C42 28 42 22 14 22 Z" fill="#2563eb" opacity="0.45"/><path d="M14 24 C44 24 46 28 86 26 L86 38 C46 40 44 36 14 36 Z" fill="#3b82f6" opacity="0.45"/><path d="M14 38 C44 38 46 42 86 40 L86 48 C46 50 44 48 14 48 Z" fill="#60a5fa" opacity="0.55"/><rect x="6" y="8" width="8" height="40" rx="2" fill="#1e3a8a"/><rect x="86" y="10" width="8" height="14" rx="2" fill="#1d4ed8"/><rect x="86" y="26" width="8" height="12" rx="2" fill="#2563eb"/><rect x="86" y="40" width="8" height="8" rx="2" fill="#60a5fa"/></svg></span>`
+    flowchart: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><line x1="22" y1="28" x2="36" y2="28" stroke="var(--thumb-accent-1, #1e3a8a)" stroke-width="1.8"/><line x1="58" y1="28" x2="76" y2="16" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="1.6"/><line x1="58" y1="28" x2="76" y2="40" stroke="#64748b" stroke-width="1.6" stroke-dasharray="3 2"/><rect x="4" y="21" width="18" height="14" rx="7" fill="var(--thumb-accent-1, #1d4ed8)"/><polygon points="47,14 61,28 47,42 33,28" fill="color-mix(in srgb, var(--thumb-accent-1, #2563eb) 18%, #ffffff)" stroke="var(--thumb-accent-1, #1e3a8a)" stroke-width="1.8"/><rect x="74" y="9" width="22" height="13" rx="3" fill="color-mix(in srgb, var(--thumb-accent-1, #2563eb) 10%, #ffffff)" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="1.6"/><rect x="74" y="34" width="22" height="13" rx="6.5" fill="#1e293b"/></svg></span>`,
+    mindmapSvg: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><path d="M50 28 C36 28 32 14 20 14 M50 28 C36 28 32 42 20 42 M50 28 C64 28 68 14 80 14 M50 28 C64 28 68 42 80 42" fill="none" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="2" stroke-linecap="round"/><rect x="37" y="21" width="26" height="14" rx="5" fill="var(--thumb-accent-1, #1e3a8a)"/><rect x="6" y="9" width="18" height="10" rx="3" fill="var(--thumb-accent-2, #3b82f6)"/><rect x="6" y="37" width="18" height="10" rx="3" fill="var(--thumb-accent-2, #60a5fa)"/><rect x="76" y="9" width="18" height="10" rx="3" fill="var(--thumb-accent-2, #3b82f6)"/><rect x="76" y="37" width="18" height="10" rx="3" fill="var(--thumb-accent-2, #60a5fa)"/></svg></span>`,
+    swimlane: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="4" y="6" width="92" height="14" fill="color-mix(in srgb, var(--thumb-accent-1, #2563eb) 10%, #ffffff)" stroke="#cbd5e1"/><rect x="4" y="20" width="92" height="15" fill="#ffffff" stroke="#cbd5e1"/><rect x="4" y="35" width="92" height="15" fill="color-mix(in srgb, var(--thumb-accent-1, #2563eb) 10%, #ffffff)" stroke="#cbd5e1"/><rect x="4" y="6" width="18" height="44" fill="var(--thumb-accent-1, #1e3a8a)"/><path d="M40 13 L50 27 L70 27 L78 42" fill="none" stroke="var(--thumb-accent-1, #1e3a8a)" stroke-width="1.6"/><rect x="26" y="9" width="16" height="8" rx="2" fill="var(--thumb-accent-1, #2563eb)"/><rect x="48" y="23" width="22" height="8" rx="2" fill="var(--thumb-accent-2, #3b82f6)"/><rect x="72" y="38" width="19" height="8" rx="2" fill="var(--thumb-accent-1, #1d4ed8)"/></svg></span>`,
+    gantt: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="4" y="6" width="92" height="44" rx="3" fill="#f8fafc" stroke="#cbd5e1"/><line x1="26" y1="6" x2="26" y2="50" stroke="#cbd5e1"/><line x1="49" y1="6" x2="49" y2="50" stroke="#e2e8f0"/><line x1="72" y1="6" x2="72" y2="50" stroke="#e2e8f0"/><rect x="30" y="13" width="24" height="6" rx="3" fill="var(--thumb-accent-1, #1d4ed8)"/><rect x="42" y="25" width="32" height="6" rx="3" fill="var(--thumb-accent-2, #3b82f6)"/><rect x="60" y="37" width="28" height="6" rx="3" fill="var(--thumb-accent-2, #60a5fa)"/><line x1="56" y1="4" x2="56" y2="52" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="3 2"/></svg></span>`,
+    fishbone: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><line x1="8" y1="28" x2="76" y2="28" stroke="var(--thumb-accent-1, #1e3a8a)" stroke-width="2.4"/><line x1="22" y1="10" x2="34" y2="28" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="1.8"/><line x1="44" y1="10" x2="56" y2="28" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="1.8"/><line x1="26" y1="46" x2="38" y2="28" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="1.8"/><line x1="50" y1="46" x2="62" y2="28" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="1.8"/><line x1="16" y1="18" x2="27" y2="18" stroke="var(--thumb-accent-2, #60a5fa)" stroke-width="1.4"/><line x1="40" y1="38" x2="55" y2="38" stroke="var(--thumb-accent-2, #60a5fa)" stroke-width="1.4"/><rect x="74" y="18" width="22" height="20" rx="5" fill="var(--thumb-accent-1, #1e3a8a)"/></svg></span>`,
+    treemap: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="4" y="4" width="52" height="48" rx="3" fill="var(--thumb-accent-1, #1e3a8a)"/><rect x="58" y="4" width="38" height="26" rx="3" fill="var(--thumb-accent-1, #2563eb)"/><rect x="58" y="32" width="22" height="20" rx="3" fill="var(--thumb-accent-2, #60a5fa)"/><rect x="82" y="32" width="14" height="20" rx="3" fill="color-mix(in srgb, var(--thumb-accent-1, #2563eb) 28%, #ffffff)"/></svg></span>`,
+    sankey: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><path d="M14 8 C42 8 42 16 86 10 L86 24 C42 28 42 22 14 22 Z" fill="var(--thumb-accent-1, #2563eb)" opacity="0.45"/><path d="M14 24 C44 24 46 28 86 26 L86 38 C46 40 44 36 14 36 Z" fill="var(--thumb-accent-2, #3b82f6)" opacity="0.45"/><path d="M14 38 C44 38 46 42 86 40 L86 48 C46 50 44 48 14 48 Z" fill="var(--thumb-accent-2, #60a5fa)" opacity="0.55"/><rect x="6" y="8" width="8" height="40" rx="2" fill="var(--thumb-accent-1, #1e3a8a)"/><rect x="86" y="10" width="8" height="14" rx="2" fill="var(--thumb-accent-1, #1d4ed8)"/><rect x="86" y="26" width="8" height="12" rx="2" fill="var(--thumb-accent-1, #2563eb)"/><rect x="86" y="40" width="8" height="8" rx="2" fill="var(--thumb-accent-2, #60a5fa)"/></svg></span>`
   };
   return previews[variant] || `<span class="diagram-thumbnail">${node}</span>`;
 }
@@ -10466,32 +10667,32 @@ function getChartThumbnailMarkup(variant) {
     bar: `<span class="chart-thumbnail chart-thumb-bar">${bars}</span>`,
     pie: '<span class="chart-thumbnail chart-thumb-pie"><i></i></span>',
     // 1. progress (8)
-    semiGauge: s(`<path d="M16 46 A34 34 0 0 1 36 16" fill="none" stroke="#fee2e2" stroke-width="9"/><path d="M36 16 A34 34 0 0 1 64 16" fill="none" stroke="#fef3c7" stroke-width="9"/><path d="M64 16 A34 34 0 0 1 84 46" fill="none" stroke="#bfdbfe" stroke-width="9"/><line x1="50" y1="46" x2="72" y2="22" stroke="#0f172a" stroke-width="3" stroke-linecap="round"/><circle cx="50" cy="46" r="4" fill="#0f172a"/>`),
-    bulletChart: s(`<rect x="12" y="13" width="76" height="10" fill="#e2e8f0"/><rect x="12" y="15.5" width="56" height="5" fill="#2563eb"/><line x1="62" y1="10" x2="62" y2="26" stroke="#0f172a" stroke-width="2"/><polygon points="50,24 53,29 47,29" fill="#dc2626"/><rect x="12" y="34" width="76" height="10" fill="#e2e8f0"/><rect x="12" y="36.5" width="42" height="5" fill="#1e3a8a"/><line x1="54" y1="31" x2="54" y2="47" stroke="#0f172a" stroke-width="2"/>`),
-    concentricRings: s(`<circle cx="50" cy="28" r="22" fill="none" stroke="#e2e8f0" stroke-width="5"/><path d="M50 6 A22 22 0 1 1 30 37" fill="none" stroke="#1e3a8a" stroke-width="5" stroke-linecap="round"/><circle cx="50" cy="28" r="14" fill="none" stroke="#e2e8f0" stroke-width="5"/><path d="M50 14 A14 14 0 1 1 39 36" fill="none" stroke="#3b82f6" stroke-width="5" stroke-linecap="round"/>`),
-    stepChart: s(`<rect x="10" y="36" width="20" height="14" fill="#60a5fa"/><rect x="30" y="26" width="20" height="24" fill="#3b82f6"/><rect x="50" y="18" width="20" height="32" fill="#2563eb"/><rect x="70" y="12" width="20" height="38" fill="#1e3a8a"/><path d="M10 38 H30 V29 H50 V21 H70 V14 H90" fill="none" stroke="#0f172a" stroke-width="2" stroke-dasharray="3 2"/>`),
-    milestoneBar: s(`<rect x="10" y="25" width="80" height="10" rx="5" fill="#e2e8f0"/><rect x="10" y="25" width="60" height="10" rx="5" fill="#2563eb"/><line x1="30" y1="12" x2="30" y2="30" stroke="#1e3a8a" stroke-width="2"/><polygon points="30,11 38,14 30,17" fill="#1e3a8a"/><line x1="56" y1="30" x2="56" y2="46" stroke="#1e3a8a" stroke-width="2"/><polygon points="56,40 64,43 56,46" fill="#1e3a8a"/>`),
-    batteryChart: s(`<rect x="17" y="10" width="8" height="3" rx="1" fill="#475569"/><rect x="12" y="13" width="18" height="34" rx="3" fill="#f8fafc" stroke="#334155" stroke-width="2"/><rect x="15" y="18" width="12" height="26" rx="1.5" fill="#059669"/><rect x="46" y="10" width="8" height="3" rx="1" fill="#475569"/><rect x="41" y="13" width="18" height="34" rx="3" fill="#f8fafc" stroke="#334155" stroke-width="2"/><rect x="44" y="26" width="12" height="18" rx="1.5" fill="#2563eb"/><rect x="75" y="10" width="8" height="3" rx="1" fill="#475569"/><rect x="70" y="13" width="18" height="34" rx="3" fill="#f8fafc" stroke="#334155" stroke-width="2"/><rect x="73" y="34" width="12" height="10" rx="1.5" fill="#d97706"/>`),
-    waffleChart: s(`<g>${Array.from({ length: 25 }, (_, i) => { const r = 4 - Math.floor(i / 5); const c = i % 5; const fill = i < 16 ? "#2563eb" : i < 20 ? "#93c5fd" : "#e2e8f0"; return `<rect x="${28 + c * 9}" y="${6 + r * 9}" width="7.5" height="7.5" rx="1.5" fill="${fill}"/>`; }).join("")}</g>`),
-    thermometerChart: s(`<rect x="44" y="8" width="12" height="30" rx="6" fill="#e2e8f0" stroke="#334155" stroke-width="2"/><circle cx="50" cy="42" r="9" fill="#2563eb" stroke="#334155" stroke-width="2"/><rect x="47" y="18" width="6" height="20" rx="3" fill="#2563eb"/><line x1="60" y1="10" x2="72" y2="10" stroke="#0f172a" stroke-width="2"/>`),
+    semiGauge: s(`<path d="M16 46 A34 34 0 0 1 36 16" fill="none" stroke="#fee2e2" stroke-width="9"/><path d="M36 16 A34 34 0 0 1 64 16" fill="none" stroke="#fef3c7" stroke-width="9"/><path d="M64 16 A34 34 0 0 1 84 46" fill="none" stroke="color-mix(in srgb, var(--thumb-accent-1, #2563eb) 28%, #ffffff)" stroke-width="9"/><line x1="50" y1="46" x2="72" y2="22" stroke="#0f172a" stroke-width="3" stroke-linecap="round"/><circle cx="50" cy="46" r="4" fill="#0f172a"/>`),
+    bulletChart: s(`<rect x="12" y="13" width="76" height="10" fill="#e2e8f0"/><rect x="12" y="15.5" width="56" height="5" fill="var(--thumb-accent-1, #2563eb)"/><line x1="62" y1="10" x2="62" y2="26" stroke="#0f172a" stroke-width="2"/><polygon points="50,24 53,29 47,29" fill="#dc2626"/><rect x="12" y="34" width="76" height="10" fill="#e2e8f0"/><rect x="12" y="36.5" width="42" height="5" fill="var(--thumb-accent-1, #1e3a8a)"/><line x1="54" y1="31" x2="54" y2="47" stroke="#0f172a" stroke-width="2"/>`),
+    concentricRings: s(`<circle cx="50" cy="28" r="22" fill="none" stroke="#e2e8f0" stroke-width="5"/><path d="M50 6 A22 22 0 1 1 30 37" fill="none" stroke="var(--thumb-accent-1, #1e3a8a)" stroke-width="5" stroke-linecap="round"/><circle cx="50" cy="28" r="14" fill="none" stroke="#e2e8f0" stroke-width="5"/><path d="M50 14 A14 14 0 1 1 39 36" fill="none" stroke="var(--thumb-accent-2, #3b82f6)" stroke-width="5" stroke-linecap="round"/>`),
+    stepChart: s(`<rect x="10" y="36" width="20" height="14" fill="var(--thumb-accent-2, #60a5fa)"/><rect x="30" y="26" width="20" height="24" fill="var(--thumb-accent-2, #3b82f6)"/><rect x="50" y="18" width="20" height="32" fill="var(--thumb-accent-1, #2563eb)"/><rect x="70" y="12" width="20" height="38" fill="var(--thumb-accent-1, #1e3a8a)"/><path d="M10 38 H30 V29 H50 V21 H70 V14 H90" fill="none" stroke="#0f172a" stroke-width="2" stroke-dasharray="3 2"/>`),
+    milestoneBar: s(`<rect x="10" y="25" width="80" height="10" rx="5" fill="#e2e8f0"/><rect x="10" y="25" width="60" height="10" rx="5" fill="var(--thumb-accent-1, #2563eb)"/><line x1="30" y1="12" x2="30" y2="30" stroke="var(--thumb-accent-1, #1e3a8a)" stroke-width="2"/><polygon points="30,11 38,14 30,17" fill="var(--thumb-accent-1, #1e3a8a)"/><line x1="56" y1="30" x2="56" y2="46" stroke="var(--thumb-accent-1, #1e3a8a)" stroke-width="2"/><polygon points="56,40 64,43 56,46" fill="var(--thumb-accent-1, #1e3a8a)"/>`),
+    batteryChart: s(`<rect x="17" y="10" width="8" height="3" rx="1" fill="#475569"/><rect x="12" y="13" width="18" height="34" rx="3" fill="#f8fafc" stroke="#334155" stroke-width="2"/><rect x="15" y="18" width="12" height="26" rx="1.5" fill="#059669"/><rect x="46" y="10" width="8" height="3" rx="1" fill="#475569"/><rect x="41" y="13" width="18" height="34" rx="3" fill="#f8fafc" stroke="#334155" stroke-width="2"/><rect x="44" y="26" width="12" height="18" rx="1.5" fill="var(--thumb-accent-1, #2563eb)"/><rect x="75" y="10" width="8" height="3" rx="1" fill="#475569"/><rect x="70" y="13" width="18" height="34" rx="3" fill="#f8fafc" stroke="#334155" stroke-width="2"/><rect x="73" y="34" width="12" height="10" rx="1.5" fill="#d97706"/>`),
+    waffleChart: s(`<g>${Array.from({ length: 25 }, (_, i) => { const r = 4 - Math.floor(i / 5); const c = i % 5; const fill = i < 16 ? "var(--thumb-accent-1, #2563eb)" : i < 20 ? "color-mix(in srgb, var(--thumb-accent-2, #3b82f6) 45%, #ffffff)" : "#e2e8f0"; return `<rect x="${28 + c * 9}" y="${6 + r * 9}" width="7.5" height="7.5" rx="1.5" fill="${fill}"/>`; }).join("")}</g>`),
+    thermometerChart: s(`<rect x="44" y="8" width="12" height="30" rx="6" fill="#e2e8f0" stroke="#334155" stroke-width="2"/><circle cx="50" cy="42" r="9" fill="var(--thumb-accent-1, #2563eb)" stroke="#334155" stroke-width="2"/><rect x="47" y="18" width="6" height="20" rx="3" fill="var(--thumb-accent-1, #2563eb)"/><line x1="60" y1="10" x2="72" y2="10" stroke="#0f172a" stroke-width="2"/>`),
     // 2. trend (8)
-    line: s(`<rect x="52" y="8" width="40" height="40" fill="#dbeafe" opacity="0.7"/><polyline points="10,40 30,36 52,32" fill="none" stroke="#94a3b8" stroke-width="2.5"/><polyline points="52,32 72,18 90,10" fill="none" stroke="#2563eb" stroke-width="3"/><circle cx="52" cy="32" r="3" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>`),
-    area: s(`<polygon points="10,46 10,36 34,29 56,22 90,12 90,46" fill="#93c5fd" opacity="0.65"/><polyline points="10,36 34,29 56,22 90,12" fill="none" stroke="#2563eb" stroke-width="2.6"/><line x1="10" y1="24" x2="90" y2="24" stroke="#0f172a" stroke-width="1.6" stroke-dasharray="4 2"/><line x1="56" y1="8" x2="56" y2="46" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3 2"/>`),
-    divergingBar: s(`<line x1="8" y1="28" x2="92" y2="28" stroke="#0f172a" stroke-width="1.8"/><rect x="14" y="12" width="12" height="16" rx="2" fill="#2563eb"/><rect x="34" y="28" width="12" height="13" rx="2" fill="#dc2626"/><rect x="54" y="8" width="12" height="20" rx="2" fill="#1e3a8a"/><rect x="74" y="28" width="12" height="18" rx="2" fill="#dc2626"/>`),
-    groupedBar: s(`<rect x="12" y="24" width="10" height="24" rx="1.5" fill="#94a3b8"/><rect x="24" y="14" width="10" height="34" rx="1.5" fill="#2563eb"/><rect x="44" y="20" width="10" height="28" rx="1.5" fill="#94a3b8"/><rect x="56" y="10" width="10" height="38" rx="1.5" fill="#2563eb"/><rect x="76" y="28" width="10" height="20" rx="1.5" fill="#94a3b8"/><rect x="88" y="18" width="10" height="30" rx="1.5" fill="#2563eb"/>`),
+    line: s(`<rect x="52" y="8" width="40" height="40" fill="color-mix(in srgb, var(--thumb-accent-1, #2563eb) 18%, #ffffff)" opacity="0.7"/><polyline points="10,40 30,36 52,32" fill="none" stroke="#94a3b8" stroke-width="2.5"/><polyline points="52,32 72,18 90,10" fill="none" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="3"/><circle cx="52" cy="32" r="3" fill="#ffffff" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="2"/>`),
+    area: s(`<polygon points="10,46 10,36 34,29 56,22 90,12 90,46" fill="color-mix(in srgb, var(--thumb-accent-2, #3b82f6) 45%, #ffffff)" opacity="0.65"/><polyline points="10,36 34,29 56,22 90,12" fill="none" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="2.6"/><line x1="10" y1="24" x2="90" y2="24" stroke="#0f172a" stroke-width="1.6" stroke-dasharray="4 2"/><line x1="56" y1="8" x2="56" y2="46" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3 2"/>`),
+    divergingBar: s(`<line x1="8" y1="28" x2="92" y2="28" stroke="#0f172a" stroke-width="1.8"/><rect x="14" y="12" width="12" height="16" rx="2" fill="var(--thumb-accent-1, #2563eb)"/><rect x="34" y="28" width="12" height="13" rx="2" fill="#dc2626"/><rect x="54" y="8" width="12" height="20" rx="2" fill="var(--thumb-accent-1, #1e3a8a)"/><rect x="74" y="28" width="12" height="18" rx="2" fill="#dc2626"/>`),
+    groupedBar: s(`<rect x="12" y="24" width="10" height="24" rx="1.5" fill="#94a3b8"/><rect x="24" y="14" width="10" height="34" rx="1.5" fill="var(--thumb-accent-1, #2563eb)"/><rect x="44" y="20" width="10" height="28" rx="1.5" fill="#94a3b8"/><rect x="56" y="10" width="10" height="38" rx="1.5" fill="var(--thumb-accent-1, #2563eb)"/><rect x="76" y="28" width="10" height="20" rx="1.5" fill="#94a3b8"/><rect x="88" y="18" width="10" height="30" rx="1.5" fill="var(--thumb-accent-1, #2563eb)"/>`),
     slopeChart: s(`<line x1="24" y1="8" x2="24" y2="48" stroke="#cbd5e1" stroke-width="2"/><line x1="76" y1="8" x2="76" y2="48" stroke="#cbd5e1" stroke-width="2"/><line x1="24" y1="36" x2="76" y2="16" stroke="#94a3b8" stroke-width="2"/><line x1="24" y1="16" x2="76" y2="40" stroke="#dc2626" stroke-width="2.8"/><circle cx="24" cy="16" r="3" fill="#dc2626"/><circle cx="76" cy="40" r="3" fill="#dc2626"/>`),
-    dumbbellChart: s(`<line x1="26" y1="16" x2="76" y2="16" stroke="#2563eb" stroke-width="3"/><circle cx="26" cy="16" r="4.5" fill="#fff" stroke="#334155" stroke-width="2"/><circle cx="76" cy="16" r="4.5" fill="#2563eb"/><line x1="68" y1="38" x2="34" y2="38" stroke="#dc2626" stroke-width="3"/><circle cx="68" cy="38" r="4.5" fill="#fff" stroke="#334155" stroke-width="2"/><circle cx="34" cy="38" r="4.5" fill="#dc2626"/>`),
-    scatterPlot: s(`<line x1="12" y1="44" x2="88" y2="12" stroke="#93c5fd" stroke-width="1.5" stroke-dasharray="3 2"/><circle cx="20" cy="40" r="3.5" fill="#2563eb"/><circle cx="38" cy="34" r="3.5" fill="#2563eb"/><circle cx="56" cy="26" r="3.5" fill="#2563eb"/><circle cx="78" cy="16" r="3.5" fill="#2563eb"/><circle cx="32" cy="12" r="5" fill="#dc2626" stroke="#fff" stroke-width="1.5"/>`),
-    funnelChart: s(`<polygon points="12,8 88,8 78,20 22,20" fill="#1e3a8a"/><polygon points="22,22 78,22 66,34 34,34" fill="#2563eb"/><polygon points="34,36 66,36 58,48 42,48" fill="#60a5fa"/><circle cx="84" cy="30" r="4" fill="#dc2626"/>`),
+    dumbbellChart: s(`<line x1="26" y1="16" x2="76" y2="16" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="3"/><circle cx="26" cy="16" r="4.5" fill="#fff" stroke="#334155" stroke-width="2"/><circle cx="76" cy="16" r="4.5" fill="var(--thumb-accent-1, #2563eb)"/><line x1="68" y1="38" x2="34" y2="38" stroke="#dc2626" stroke-width="3"/><circle cx="68" cy="38" r="4.5" fill="#fff" stroke="#334155" stroke-width="2"/><circle cx="34" cy="38" r="4.5" fill="#dc2626"/>`),
+    scatterPlot: s(`<line x1="12" y1="44" x2="88" y2="12" stroke="color-mix(in srgb, var(--thumb-accent-2, #3b82f6) 45%, #ffffff)" stroke-width="1.5" stroke-dasharray="3 2"/><circle cx="20" cy="40" r="3.5" fill="var(--thumb-accent-1, #2563eb)"/><circle cx="38" cy="34" r="3.5" fill="var(--thumb-accent-1, #2563eb)"/><circle cx="56" cy="26" r="3.5" fill="var(--thumb-accent-1, #2563eb)"/><circle cx="78" cy="16" r="3.5" fill="var(--thumb-accent-1, #2563eb)"/><circle cx="32" cy="12" r="5" fill="#dc2626" stroke="#fff" stroke-width="1.5"/>`),
+    funnelChart: s(`<polygon points="12,8 88,8 78,20 22,20" fill="var(--thumb-accent-1, #1e3a8a)"/><polygon points="22,22 78,22 66,34 34,34" fill="var(--thumb-accent-1, #2563eb)"/><polygon points="34,36 66,36 58,48 42,48" fill="var(--thumb-accent-2, #60a5fa)"/><circle cx="84" cy="30" r="4" fill="#dc2626"/>`),
     // 3. breakdown (8)
-    donut: s(`<circle cx="34" cy="28" r="18" fill="none" stroke="#1e3a8a" stroke-width="9" stroke-dasharray="56 120"/><circle cx="34" cy="28" r="18" fill="none" stroke="#60a5fa" stroke-width="9" stroke-dasharray="34 120" stroke-dashoffset="-56"/><circle cx="34" cy="28" r="18" fill="none" stroke="#bfdbfe" stroke-width="9" stroke-dasharray="25 120" stroke-dashoffset="-90"/><rect x="62" y="14" width="28" height="4" rx="2" fill="#1e3a8a"/><rect x="62" y="26" width="24" height="4" rx="2" fill="#60a5fa"/><rect x="62" y="38" width="20" height="4" rx="2" fill="#bfdbfe"/>`),
-    stacked100Bar: s(`<rect x="14" y="8" width="16" height="14" fill="#1e3a8a"/><rect x="14" y="22" width="16" height="16" fill="#3b82f6"/><rect x="14" y="38" width="16" height="10" fill="#bfdbfe"/><rect x="42" y="8" width="16" height="20" fill="#1e3a8a"/><rect x="42" y="28" width="16" height="12" fill="#3b82f6"/><rect x="42" y="40" width="16" height="8" fill="#bfdbfe"/><rect x="70" y="8" width="16" height="26" fill="#1e3a8a"/><rect x="70" y="34" width="16" height="8" fill="#3b82f6"/><rect x="70" y="42" width="16" height="6" fill="#bfdbfe"/>`),
-    smallMultiples: s(`<rect x="8" y="6" width="38" height="20" rx="3" fill="#f1f5f9"/><polyline points="12,22 22,17 34,13 42,9" fill="none" stroke="#2563eb" stroke-width="2"/><rect x="54" y="6" width="38" height="20" rx="3" fill="#f1f5f9"/><polyline points="58,20 70,18 82,19 88,16" fill="none" stroke="#2563eb" stroke-width="2"/><rect x="8" y="30" width="38" height="20" rx="3" fill="#f1f5f9"/><polyline points="12,44 24,42 36,41 42,40" fill="none" stroke="#2563eb" stroke-width="2"/><rect x="54" y="30" width="38" height="20" rx="3" fill="#f1f5f9"/><polyline points="58,42 70,36 82,42 88,34" fill="none" stroke="#2563eb" stroke-width="2"/>`),
-    butterflyChart: s(`<rect x="20" y="10" width="22" height="9" rx="2" fill="#94a3b8"/><rect x="58" y="10" width="30" height="9" rx="2" fill="#2563eb"/><rect x="12" y="24" width="30" height="9" rx="2" fill="#94a3b8"/><rect x="58" y="24" width="24" height="9" rx="2" fill="#2563eb"/><rect x="28" y="38" width="14" height="9" rx="2" fill="#94a3b8"/><rect x="58" y="38" width="18" height="9" rx="2" fill="#2563eb"/>`),
-    pictogramChart: s(`<circle cx="20" cy="18" r="4" fill="#2563eb"/><rect x="15" y="23" width="10" height="10" rx="2" fill="#2563eb"/><circle cx="38" cy="18" r="4" fill="#2563eb"/><rect x="33" y="23" width="10" height="10" rx="2" fill="#2563eb"/><circle cx="56" cy="18" r="4" fill="#2563eb"/><rect x="51" y="23" width="10" height="10" rx="2" fill="#2563eb"/><circle cx="74" cy="18" r="4" fill="none" stroke="#94a3b8" stroke-dasharray="2 1"/><rect x="69" y="23" width="10" height="10" rx="2" fill="none" stroke="#94a3b8" stroke-dasharray="2 1"/>`),
-    paretoChart: s(`<rect x="12" y="12" width="14" height="36" fill="#1e3a8a"/><rect x="30" y="22" width="14" height="26" fill="#2563eb"/><rect x="48" y="32" width="14" height="16" fill="#60a5fa"/><rect x="66" y="40" width="14" height="8" fill="#cbd5e1"/><polyline points="19,28 37,16 55,10 73,8" fill="none" stroke="#0f172a" stroke-width="2"/><line x1="8" y1="15" x2="90" y2="15" stroke="#dc2626" stroke-width="1.2" stroke-dasharray="3 2"/>`),
-    histogramChart: s(`<rect x="10" y="38" width="16" height="10" fill="#60a5fa" stroke="#fff"/><rect x="26" y="26" width="16" height="22" fill="#3b82f6" stroke="#fff"/><rect x="42" y="10" width="16" height="38" fill="#1e3a8a" stroke="#fff"/><rect x="58" y="20" width="16" height="28" fill="#2563eb" stroke="#fff"/><rect x="74" y="36" width="16" height="12" fill="#93c5fd" stroke="#fff"/>`),
-    waterfallChart: s(`<rect x="8" y="26" width="14" height="22" fill="#1e3a8a"/><rect x="26" y="14" width="14" height="12" fill="#2563eb"/><rect x="44" y="14" width="14" height="10" fill="#dc2626"/><rect x="62" y="16" width="14" height="8" fill="#2563eb"/><rect x="80" y="16" width="14" height="32" fill="#0f172a"/><line x1="22" y1="26" x2="26" y2="26" stroke="#94a3b8" stroke-dasharray="2 1"/><line x1="40" y1="14" x2="44" y2="14" stroke="#94a3b8" stroke-dasharray="2 1"/>`)
+    donut: s(`<circle cx="34" cy="28" r="18" fill="none" stroke="var(--thumb-accent-1, #1e3a8a)" stroke-width="9" stroke-dasharray="56 120"/><circle cx="34" cy="28" r="18" fill="none" stroke="var(--thumb-accent-2, #60a5fa)" stroke-width="9" stroke-dasharray="34 120" stroke-dashoffset="-56"/><circle cx="34" cy="28" r="18" fill="none" stroke="color-mix(in srgb, var(--thumb-accent-1, #2563eb) 28%, #ffffff)" stroke-width="9" stroke-dasharray="25 120" stroke-dashoffset="-90"/><rect x="62" y="14" width="28" height="4" rx="2" fill="var(--thumb-accent-1, #1e3a8a)"/><rect x="62" y="26" width="24" height="4" rx="2" fill="var(--thumb-accent-2, #60a5fa)"/><rect x="62" y="38" width="20" height="4" rx="2" fill="color-mix(in srgb, var(--thumb-accent-1, #2563eb) 28%, #ffffff)"/>`),
+    stacked100Bar: s(`<rect x="14" y="8" width="16" height="14" fill="var(--thumb-accent-1, #1e3a8a)"/><rect x="14" y="22" width="16" height="16" fill="var(--thumb-accent-2, #3b82f6)"/><rect x="14" y="38" width="16" height="10" fill="color-mix(in srgb, var(--thumb-accent-1, #2563eb) 28%, #ffffff)"/><rect x="42" y="8" width="16" height="20" fill="var(--thumb-accent-1, #1e3a8a)"/><rect x="42" y="28" width="16" height="12" fill="var(--thumb-accent-2, #3b82f6)"/><rect x="42" y="40" width="16" height="8" fill="color-mix(in srgb, var(--thumb-accent-1, #2563eb) 28%, #ffffff)"/><rect x="70" y="8" width="16" height="26" fill="var(--thumb-accent-1, #1e3a8a)"/><rect x="70" y="34" width="16" height="8" fill="var(--thumb-accent-2, #3b82f6)"/><rect x="70" y="42" width="16" height="6" fill="color-mix(in srgb, var(--thumb-accent-1, #2563eb) 28%, #ffffff)"/>`),
+    smallMultiples: s(`<rect x="8" y="6" width="38" height="20" rx="3" fill="#f1f5f9"/><polyline points="12,22 22,17 34,13 42,9" fill="none" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="2"/><rect x="54" y="6" width="38" height="20" rx="3" fill="#f1f5f9"/><polyline points="58,20 70,18 82,19 88,16" fill="none" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="2"/><rect x="8" y="30" width="38" height="20" rx="3" fill="#f1f5f9"/><polyline points="12,44 24,42 36,41 42,40" fill="none" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="2"/><rect x="54" y="30" width="38" height="20" rx="3" fill="#f1f5f9"/><polyline points="58,42 70,36 82,42 88,34" fill="none" stroke="var(--thumb-accent-1, #2563eb)" stroke-width="2"/>`),
+    butterflyChart: s(`<rect x="20" y="10" width="22" height="9" rx="2" fill="#94a3b8"/><rect x="58" y="10" width="30" height="9" rx="2" fill="var(--thumb-accent-1, #2563eb)"/><rect x="12" y="24" width="30" height="9" rx="2" fill="#94a3b8"/><rect x="58" y="24" width="24" height="9" rx="2" fill="var(--thumb-accent-1, #2563eb)"/><rect x="28" y="38" width="14" height="9" rx="2" fill="#94a3b8"/><rect x="58" y="38" width="18" height="9" rx="2" fill="var(--thumb-accent-1, #2563eb)"/>`),
+    pictogramChart: s(`<circle cx="20" cy="18" r="4" fill="var(--thumb-accent-1, #2563eb)"/><rect x="15" y="23" width="10" height="10" rx="2" fill="var(--thumb-accent-1, #2563eb)"/><circle cx="38" cy="18" r="4" fill="var(--thumb-accent-1, #2563eb)"/><rect x="33" y="23" width="10" height="10" rx="2" fill="var(--thumb-accent-1, #2563eb)"/><circle cx="56" cy="18" r="4" fill="var(--thumb-accent-1, #2563eb)"/><rect x="51" y="23" width="10" height="10" rx="2" fill="var(--thumb-accent-1, #2563eb)"/><circle cx="74" cy="18" r="4" fill="none" stroke="#94a3b8" stroke-dasharray="2 1"/><rect x="69" y="23" width="10" height="10" rx="2" fill="none" stroke="#94a3b8" stroke-dasharray="2 1"/>`),
+    paretoChart: s(`<rect x="12" y="12" width="14" height="36" fill="var(--thumb-accent-1, #1e3a8a)"/><rect x="30" y="22" width="14" height="26" fill="var(--thumb-accent-1, #2563eb)"/><rect x="48" y="32" width="14" height="16" fill="var(--thumb-accent-2, #60a5fa)"/><rect x="66" y="40" width="14" height="8" fill="#cbd5e1"/><polyline points="19,28 37,16 55,10 73,8" fill="none" stroke="#0f172a" stroke-width="2"/><line x1="8" y1="15" x2="90" y2="15" stroke="#dc2626" stroke-width="1.2" stroke-dasharray="3 2"/>`),
+    histogramChart: s(`<rect x="10" y="38" width="16" height="10" fill="var(--thumb-accent-2, #60a5fa)" stroke="#fff"/><rect x="26" y="26" width="16" height="22" fill="var(--thumb-accent-2, #3b82f6)" stroke="#fff"/><rect x="42" y="10" width="16" height="38" fill="var(--thumb-accent-1, #1e3a8a)" stroke="#fff"/><rect x="58" y="20" width="16" height="28" fill="var(--thumb-accent-1, #2563eb)" stroke="#fff"/><rect x="74" y="36" width="16" height="12" fill="color-mix(in srgb, var(--thumb-accent-2, #3b82f6) 45%, #ffffff)" stroke="#fff"/>`),
+    waterfallChart: s(`<rect x="8" y="26" width="14" height="22" fill="var(--thumb-accent-1, #1e3a8a)"/><rect x="26" y="14" width="14" height="12" fill="var(--thumb-accent-1, #2563eb)"/><rect x="44" y="14" width="14" height="10" fill="#dc2626"/><rect x="62" y="16" width="14" height="8" fill="var(--thumb-accent-1, #2563eb)"/><rect x="80" y="16" width="14" height="32" fill="#0f172a"/><line x1="22" y1="26" x2="26" y2="26" stroke="#94a3b8" stroke-dasharray="2 1"/><line x1="40" y1="14" x2="44" y2="14" stroke="#94a3b8" stroke-dasharray="2 1"/>`)
   };
   return previews[variant] || previews.column;
 }
@@ -15223,14 +15424,16 @@ function renderModalPreviewSvg(object, textValue) {
     const cfg = object.chartConfig || { fontSize: 13, colorTheme: "theme", customColor: "#2563eb" };
     return window.PptReportChartEngine.render(object.chartType, textValue, {
       ...cfg,
-      computedAccent: getResolvedStageAccentColor()
+      computedAccent: getResolvedStageAccentColor(),
+      themeContext: getResolvedStageTheme()
     }).svg;
   }
   if (window.PptSvgDiagramEngine) {
     const cfg = object.diagramConfig || { fontSize: 13, colorTheme: "theme", customColor: "#2563eb" };
     return window.PptSvgDiagramEngine.render(object.diagramType, textValue, {
       ...cfg,
-      computedAccent: getResolvedStageAccentColor()
+      computedAccent: getResolvedStageAccentColor(),
+      themeContext: getResolvedStageTheme()
     }).svg;
   }
   return "";

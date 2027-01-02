@@ -281,7 +281,7 @@ window.PptDesigns = {
     "kt": "kp-2",
     "kb": "kp-3",
     "wt": "400",
-    "wb": "400",
+    "wb": "200",
     "rules": [
       "양피지 종이 + 남색 잉크 한 가지, 노란 빛 번짐이 유일한 깊이",
       "세리프 제목은 400 굵기만, 라벨은 넓은 자간 대문자",
@@ -431,7 +431,7 @@ window.PptDesigns = {
     "kt": "kp-24",
     "kb": "kp-25",
     "wt": "400",
-    "wb": "400",
+    "wb": "100",
     "rules": [
       "짙은 숲 초록 / 양피지 두 면 + 테라코타 강조 하나",
       "Playfair 400(굵게 금지) + 가벼운 Jost 본문",
@@ -462,7 +462,7 @@ window.PptDesigns = {
     "kt": "kp-3",
     "kb": "kp-25",
     "wt": "200",
-    "wb": "400",
+    "wb": "100",
     "rules": [
       "크림 종이 + 검정 잉크, 색 강조 없음",
       "아주 가는 Jost 제목 + 모노 라벨",
@@ -552,7 +552,7 @@ window.PptDesigns = {
     "kt": "kp-9",
     "kb": "kp-14",
     "wt": "400",
-    "wb": "400",
+    "wb": "300",
     "rules": [
       "남색 단색 면 하나, 밝은 면 없음",
       "이탤릭 Cormorant 제목은 노랑",
@@ -582,7 +582,7 @@ window.PptDesigns = {
     "kt": "kp-6",
     "kb": "kp-7",
     "wt": "400",
-    "wb": "400",
+    "wb": "300",
     "rules": [
       "크림 바탕 + 코발트 한 가지 강조색",
       "4% 코발트 틴트 카드, 둥근 모서리, 알약 모양 칩",
@@ -612,7 +612,7 @@ window.PptDesigns = {
     "kt": "kp-9",
     "kb": "kp-14",
     "wt": "400",
-    "wb": "400",
+    "wb": "300",
     "rules": [
       "사암색 바탕 + 1px 타우프 선만, 강조색 없음",
       "Playfair 세리프 400 제목 + 넓은 자간 대문자 라벨",
@@ -630,7 +630,7 @@ window.PptDesigns = {
       "#5560E5",
       "#F0EBDE"
     ],
-    "fonts": "Chakra Petch / Space Mono",
+    "fonts": "김정철명조 / Hanken Grotesk",
     "deckUrl": "designs/decks/cobalt-grid.html",
     "googleFontUrl": "https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400..500;1,6..72,400..500&family=Hanken+Grotesk:wght@400..700&family=DM+Mono:wght@400;500&display=swap",
     "fontFaces": [
@@ -781,6 +781,7 @@ window.PptDesigns = {
       "#C0C0C0"
     ],
     "fonts": "물마루 / Noto Sans KR",
+    "isDark": false,
     "deckUrl": "designs/decks/retro-windows.html",
     "googleFontUrl": "https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap",
     "fontFaces": [
@@ -1076,11 +1077,11 @@ window.PptDesigns = {
     "name": "Creative Mode",
     "koreanName": "크리에이티브 모드",
     "group": "크리에이티브 & 택타일",
-    "description": "현대적 크리에이티브 스튜디오 덱, 다크 차콜 배경 위 세련된 퍼플 하이라이트",
+    "description": "현대적 크리에이티브 스튜디오 덱, 크림 캔버스 위 볼드 블랙 프레임과 비비드 포인트 컬러",
     "defaultColors": [
       "#6C5CE7",
-      "#F8F9FA",
-      "#111215"
+      "#E85A1F",
+      "#1F8A4C"
     ],
     "fonts": "Modern Sans / Tech Sans",
     "deckUrl": "designs/decks/creative-mode.html",
@@ -1215,7 +1216,7 @@ window.PptDesigns = {
     "kt": "kp-12",
     "kb": "kp-25",
     "wt": "900",
-    "wb": "400",
+    "wb": "100",
     "rules": [
       "따뜻한 검정 바탕 + 왼쪽 위 빛, 필름 노이즈",
       "핫핑크 하나가 유일한 강조색",

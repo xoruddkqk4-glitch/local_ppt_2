@@ -116,41 +116,104 @@
     return lum > 0.45 ? "#0f172a" : "#ffffff";
   }
 
-  function resolveMonochromePalette(themeKey, customHex, computedAccent) {
+  function resolveMonochromePalette(themeKey, customHex, computedAccent, themeContext = null) {
     let baseHex = "#2563eb";
     if (themeKey === "custom") baseHex = parseHexColor(customHex);
-    else if (themeKey === "theme") baseHex = parseHexColor(computedAccent || customHex || "#2563eb");
+    else if (themeKey === "theme") baseHex = parseHexColor(computedAccent || themeContext?.palette?.[0] || customHex || "#2563eb");
     else if (THEME_PRESETS[themeKey]) baseHex = THEME_PRESETS[themeKey].hex;
     else if (themeKey && themeKey.startsWith("#")) baseHex = parseHexColor(themeKey);
 
     const { h, s } = hexToHsl(baseHex);
-    const sat = clamp(12, s, 88);
+    // 무채색(채도 < 8%) 테마는 채도를 강제 인상하지 않아 분홍/올리브 색상 오염을 방지한다.
+    const isNeutral = s < 8;
+    const sat = isNeutral ? clamp(0, s, 6) : clamp(14, s, 88);
+    const hasCtx = Boolean(themeContext && typeof themeContext === "object");
+    const isDark = Boolean(themeContext?.isDark);
+    const bg = hasCtx ? "none" : "#ffffff";
+    const slideBg = hasCtx ? parseHexColor(themeContext.slideBg || (isDark ? "#0f172a" : "#ffffff")) : "#ffffff";
+    const ink = hasCtx ? parseHexColor(themeContext.inkHex || (isDark ? "#f8fafc" : "#0f172a")) : "#0f172a";
+    const muted = hasCtx ? parseHexColor(themeContext.mutedHex || (isDark ? "#cbd5e1" : "#475569")) : "#475569";
+    const bodyFont = themeContext?.bodyFont ? `${themeContext.bodyFont}, 'Malgun Gothic', sans-serif` : FONT_FAMILY;
+    const titleFont = themeContext?.titleFont ? `${themeContext.titleFont}, 'Malgun Gothic', sans-serif` : bodyFont;
+    const radiusScale = typeof themeContext?.radiusScale === "number" ? themeContext.radiusScale : 1;
+    const enableShadow = typeof themeContext?.enableShadow === "boolean" ? themeContext.enableShadow : true;
+    const isRedHue = !isNeutral && (h < 22 || h > 338);
+    const todayColor = isRedHue ? (isDark ? "#fbbf24" : "#d97706") : (isDark ? "#f87171" : "#dc2626");
+
+    if (isDark) {
+      const darkBase = hslToHex(h, isNeutral ? sat : Math.min(sat, 76), isNeutral ? 72 : 58);
+      return {
+        baseHex,
+        h,
+        s: sat,
+        isDark: true,
+        isNeutral,
+        slideBg,
+        bg,
+        surface: hslToHex(h, isNeutral ? sat : Math.min(sat, 24), 17),
+        tint1: hslToHex(h, isNeutral ? sat : Math.min(sat, 28), 23),
+        tint2: hslToHex(h, isNeutral ? sat : Math.min(sat, 34), 30),
+        light: hslToHex(h, isNeutral ? sat : Math.min(sat, 50), 42),
+        mid: hslToHex(h, isNeutral ? sat : Math.min(sat, 68), 54),
+        base: darkBase,
+        dark: hslToHex(h, isNeutral ? sat : Math.min(sat + 4, 80), 70),
+        deep: hslToHex(h, isNeutral ? sat : Math.min(sat + 6, 84), 84),
+        grid: hslToHex(h, isNeutral ? sat : Math.min(sat, 20), 32),
+        chipBg: "rgba(15, 23, 42, 0.88)",
+        ink,
+        muted,
+        bodyFont,
+        titleFont,
+        radiusScale,
+        enableShadow,
+        todayColor,
+        palette: Array.isArray(themeContext?.palette) ? themeContext.palette.map((c) => parseHexColor(c)) : [darkBase, hslToHex(h, sat, 70), hslToHex(h, sat, 42)],
+        getShade(t) {
+          const clamped = clamp(0, t, 1);
+          const l = 26 + clamped * 52;
+          const st = isNeutral ? sat : clamp(18, sat * (0.55 + 0.45 * clamped), 84);
+          return hslToHex(h, st, l);
+        }
+      };
+    }
 
     return {
       baseHex,
       h,
       s: sat,
-      bg: "#ffffff",
-      surface: hslToHex(h, Math.min(sat, 36), 97),
-      tint1: hslToHex(h, Math.min(sat, 50), 93),
-      tint2: hslToHex(h, Math.min(sat, 56), 86),
-      light: hslToHex(h, Math.min(sat, 62), 75),
-      mid: hslToHex(h, Math.min(sat, 68), 58),
-      base: hslToHex(h, sat, 45),
-      dark: hslToHex(h, Math.min(sat + 4, 86), 33),
-      deep: hslToHex(h, Math.min(sat + 6, 88), 22),
-      grid: hslToHex(h, Math.min(sat, 28), 87),
-      ink: "#0f172a",
-      muted: "#475569",
+      isDark: false,
+      isNeutral,
+      slideBg,
+      bg,
+      surface: isNeutral ? hslToHex(h, sat, 95) : hslToHex(h, Math.min(sat, 32), 96),
+      tint1: isNeutral ? hslToHex(h, sat, 90) : hslToHex(h, Math.min(sat, 44), 91),
+      tint2: isNeutral ? hslToHex(h, sat, 82) : hslToHex(h, Math.min(sat, 52), 84),
+      light: hslToHex(h, isNeutral ? sat : Math.min(sat, 58), 72),
+      mid: hslToHex(h, isNeutral ? sat : Math.min(sat, 66), 56),
+      base: hslToHex(h, sat, isNeutral ? 28 : 44),
+      dark: hslToHex(h, isNeutral ? sat : Math.min(sat + 4, 86), isNeutral ? 20 : 32),
+      deep: hslToHex(h, isNeutral ? sat : Math.min(sat + 6, 88), isNeutral ? 13 : 22),
+      grid: hslToHex(h, isNeutral ? sat : Math.min(sat, 26), 84),
+      chipBg: "rgba(255, 255, 255, 0.92)",
+      ink,
+      muted,
+      bodyFont,
+      titleFont,
+      radiusScale,
+      enableShadow,
+      todayColor,
+      palette: Array.isArray(themeContext?.palette) ? themeContext.palette.map((c) => parseHexColor(c)) : [baseHex, hslToHex(h, sat, 56), hslToHex(h, sat, 32)],
       /** Returns a single-hue shade where t=0 is very light and t=1 is very deep */
       getShade(t) {
         const clamped = clamp(0, t, 1);
-        const l = 90 - clamped * 60; // 90% -> 30%
-        const st = clamp(14, sat * (0.45 + 0.55 * clamped), 88);
+        const l = 88 - clamped * 58; // 88% -> 30%
+        const st = isNeutral ? sat : clamp(14, sat * (0.45 + 0.55 * clamped), 88);
         return hslToHex(h, st, l);
       }
     };
   }
+
+  let activeRenderPalette = null;
 
   // ---------- Text Measurement, Wrapping & Auto-Fit ----------
   let measureCtx = null;
@@ -308,8 +371,8 @@
   function renderMultilineText(x, y, lines, opts = {}) {
     const fontSize = round(opts.fontSize ?? 13);
     const lineHeight = round(opts.lineHeight ?? fontSize * 1.28);
-    const fill = opts.fill || "#0f172a";
-    const fontWeight = opts.fontWeight ?? 600;
+    const fill = opts.fill || activeRenderPalette?.ink || "#0f172a";
+    const fontWeight = opts.fw ?? opts.fontWeight ?? 600;
     const anchor = opts.anchor || "middle";
     const valign = opts.valign || "middle"; // top | middle | bottom
     const totalH = lines.length * lineHeight;
@@ -322,19 +385,28 @@
       firstY = y - totalH + lineHeight - fontSize * 0.16;
     }
     const extra = opts.className ? ` class="${escapeXml(opts.className)}"` : "";
+    const fontFam = opts.fontFamily || activeRenderPalette?.bodyFont || FONT_FAMILY;
     const tspans = lines
       .map((line, i) => `<tspan x="${round(x)}" y="${round(firstY + i * lineHeight)}">${escapeXml(line)}</tspan>`)
       .join("");
-    return `<text font-family="${escapeXml(FONT_FAMILY)}" font-size="${fontSize}" font-weight="${fontWeight}" fill="${escapeXml(fill)}" text-anchor="${anchor}"${extra}>${tspans}</text>`;
+    return `<text font-family="${escapeXml(fontFam)}" font-size="${fontSize}" font-weight="${fontWeight}" fill="${escapeXml(fill)}" text-anchor="${anchor}"${extra}>${tspans}</text>`;
   }
 
   function wrapSvg(body, width, height, defs = "") {
     const w = round(width);
     const h = round(height);
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" style="font-family:${FONT_FAMILY};display:block;">` +
+    const pal = activeRenderPalette;
+    const fontFam = pal?.bodyFont || FONT_FAMILY;
+    const bgRect = !pal || (pal.bg && pal.bg !== "none")
+      ? `<rect x="0" y="0" width="${w}" height="${h}" fill="${escapeXml(pal?.bg || "#ffffff")}"/>`
+      : "";
+    const processedBody = pal && pal.enableShadow === false
+      ? String(body).replace(/\s+filter="url\([^)]+\)"/g, "")
+      : body;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" style="font-family:${escapeXml(fontFam)};display:block;">` +
       (defs ? `<defs>${defs}</defs>` : "") +
-      `<rect x="0" y="0" width="${w}" height="${h}" fill="#ffffff"/>` +
-      body +
+      bgRect +
+      processedBody +
       `</svg>`;
   }
 
@@ -540,9 +612,9 @@
           ry = hit.y + hit.h + 4;
         }
         labelRects.push({ x: rx, y: ry, w: lw, h: lh });
-        const badgeFill = isYes ? palette.base : isNo ? "#ffffff" : palette.tint1;
+        const badgeFill = isYes ? palette.base : isNo ? palette.surface : palette.tint1;
         const badgeStroke = isNo ? palette.dark : palette.base;
-        const badgeText = isYes ? "#ffffff" : palette.deep;
+        const badgeText = isYes ? getContrastText(palette.base) : palette.deep;
         body += `<rect x="${round(rx)}" y="${round(ry)}" width="${round(lw)}" height="${round(lh)}" rx="${round(lh / 2)}" fill="${badgeFill}" stroke="${badgeStroke}" stroke-width="1.4"/>`;
         body += renderMultilineText(rx + lw / 2, ry + lh / 2, [e.label], { fontSize: lfs, fill: badgeText, fontWeight: 700 });
       }
@@ -555,7 +627,7 @@
       if (n.kind === "start" || n.kind === "end") {
         const fill = n.kind === "start" ? palette.base : palette.deep;
         body += `<rect x="${round(p.x)}" y="${round(p.y)}" width="${round(p.w)}" height="${round(p.h)}" rx="${round(p.h / 2)}" fill="${fill}" filter="url(#${uid}-shadow)"/>`;
-        body += renderMultilineText(p.cx, p.cy, p.lines, { fontSize: p.fs, fill: "#ffffff", fontWeight: 700 });
+        body += renderMultilineText(p.cx, p.cy, p.lines, { fontSize: p.fs, fill: getContrastText(fill), fontWeight: 700 });
       } else if (n.kind === "decision") {
         const pts = `${round(p.cx)},${round(p.y)} ${round(p.x + p.w)},${round(p.cy)} ${round(p.cx)},${round(p.y + p.h)} ${round(p.x)},${round(p.cy)}`;
         body += `<polygon points="${pts}" fill="${palette.tint2}" stroke="${palette.dark}" stroke-width="2.4" stroke-linejoin="round" filter="url(#${uid}-shadow)"/>`;
@@ -678,7 +750,7 @@
 
     // Center hub on top
     nodesSvg += `<rect x="${round(cx - centerW / 2)}" y="${round(cy - centerH / 2)}" width="${round(centerW)}" height="${round(centerH)}" rx="18" fill="${palette.deep}" stroke="${palette.light}" stroke-width="3" filter="url(#${uid}-shadow)"/>`;
-    nodesSvg += renderMultilineText(cx, cy, centerFit.lines, { fontSize: centerFit.fontSize, lineHeight: centerFit.lineHeight, fill: "#ffffff", fontWeight: 800 });
+    nodesSvg += renderMultilineText(cx, cy, centerFit.lines, { fontSize: centerFit.fontSize, lineHeight: centerFit.lineHeight, fill: getContrastText(palette.deep), fontWeight: 800, fontFamily: palette.titleFont });
 
     return { svg: wrapSvg(pathsSvg + nodesSvg, canvasW, canvasH, defs), width: canvasW, height: canvasH };
   }
@@ -744,18 +816,18 @@
     }
 
     // Outer frame
-    body += `<rect x="${round(startX)}" y="${round(startY)}" width="${round(totalGridW)}" height="${round(totalGridH)}" rx="10" fill="#ffffff" stroke="${palette.grid}" stroke-width="2"/>`;
+    body += `<rect x="${round(startX)}" y="${round(startY)}" width="${round(totalGridW)}" height="${round(totalGridH)}" rx="10" fill="${palette.surface}" stroke="${palette.grid}" stroke-width="2"/>`;
 
     // Lanes
     lanes.forEach((lane, idx) => {
       const lh = laneHeights[idx];
       laneTopY.set(lane, { y: curY, h: lh });
-      const rowFill = idx % 2 === 0 ? palette.surface : "#ffffff";
+      const rowFill = idx % 2 === 0 ? palette.surface : palette.tint1;
       body += `<rect x="${round(startX + headerW)}" y="${round(curY)}" width="${round(totalGridW - headerW)}" height="${round(lh)}" fill="${rowFill}"/>`;
       const headerFill = idx % 2 === 0 ? palette.dark : palette.base;
       body += `<rect x="${round(startX)}" y="${round(curY)}" width="${round(headerW)}" height="${round(lh)}" fill="${headerFill}"/>`;
       const laneFit = fitTextInBox(lane, headerW, lh, fs + 0.5, { minFontSize: 10, padX: 10, padY: 8, fontWeight: 700 });
-      body += renderMultilineText(startX + headerW / 2, curY + lh / 2, laneFit.lines, { fontSize: laneFit.fontSize, lineHeight: laneFit.lineHeight, fill: "#ffffff", fontWeight: 700 });
+      body += renderMultilineText(startX + headerW / 2, curY + lh / 2, laneFit.lines, { fontSize: laneFit.fontSize, lineHeight: laneFit.lineHeight, fill: getContrastText(headerFill), fontWeight: 700 });
       if (idx > 0) {
         body += `<line x1="${round(startX)}" y1="${round(curY)}" x2="${round(startX + totalGridW)}" y2="${round(curY)}" stroke="${palette.grid}" stroke-width="1.6"/>`;
       }
@@ -815,7 +887,7 @@
     steps.forEach((s) => {
       const p = stepPos.get(s.id);
       const fit = fitTextInBox(s.label, p.w, p.h, fs, { minFontSize: 9.5, padX: 12, padY: 6, fontWeight: 600 });
-      boxSvg += `<rect x="${round(p.x)}" y="${round(p.y)}" width="${round(p.w)}" height="${round(p.h)}" rx="8" fill="#ffffff" stroke="${palette.base}" stroke-width="2.2"/>`;
+      boxSvg += `<rect x="${round(p.x)}" y="${round(p.y)}" width="${round(p.w)}" height="${round(p.h)}" rx="8" fill="${palette.surface}" stroke="${palette.base}" stroke-width="2.2"/>`;
       boxSvg += `<rect x="${round(p.x)}" y="${round(p.y)}" width="6" height="${round(p.h)}" rx="3" fill="${palette.base}"/>`;
       boxSvg += renderMultilineText(p.cx + 3, p.cy, fit.lines, { fontSize: fit.fontSize, lineHeight: fit.lineHeight, fill: palette.ink, fontWeight: 600 });
     });
@@ -850,7 +922,7 @@
 
     let body = "";
     // Frame
-    body += `<rect x="${round(padL)}" y="${round(topMargin)}" width="${round(canvasW - padL - padR)}" height="${round(chartH)}" rx="10" fill="#ffffff" stroke="${palette.grid}" stroke-width="1.8"/>`;
+    body += `<rect x="${round(padL)}" y="${round(topMargin)}" width="${round(canvasW - padL - padR)}" height="${round(chartH)}" rx="10" fill="${palette.surface}" stroke="${palette.grid}" stroke-width="1.8"/>`;
     // Header background
     body += `<rect x="${round(padL)}" y="${round(topMargin)}" width="${round(canvasW - padL - padR)}" height="${round(headerH)}" rx="10" fill="${palette.tint1}"/>`;
     body += `<rect x="${round(padL)}" y="${round(topMargin + headerH - 10)}" width="${round(canvasW - padL - padR)}" height="10" fill="${palette.tint1}"/>`;
@@ -908,7 +980,8 @@
       const lfs = clamp(9.5, fs - 2, 12);
       const labelW = estimateTextWidth(dateLabel, lfs, 600);
       if (bw >= labelW + 18) {
-        const textFill = task.progress !== null && task.progress < 45 ? palette.deep : "#ffffff";
+        const barFill = task.progress !== null ? palette.base : palette.mid;
+        const textFill = task.progress !== null && task.progress < 45 ? palette.deep : getContrastText(barFill);
         body += renderMultilineText(x1 + bw / 2, by + bh / 2, [dateLabel], { fontSize: lfs, fill: textFill, fontWeight: 700 });
       } else if (x2 + 10 + labelW < canvasW - padR - 4) {
         body += renderMultilineText(x2 + 8, by + bh / 2, [dateLabel], { fontSize: lfs, fill: palette.muted, fontWeight: 600, anchor: "start" });
@@ -922,9 +995,10 @@
     const todayText = `오늘 ${formatShortDate(today)}`;
     const tW = estimateTextWidth(todayText, 11, 700) + 18;
     const tX = clamp(plotX, todayX - tW / 2, canvasW - padR - tW);
-    body += `<line x1="${round(todayX)}" y1="${round(topMargin - 2)}" x2="${round(todayX)}" y2="${round(plotBottom + 8)}" stroke="#dc2626" stroke-width="2.6" stroke-dasharray="7 5"/>`;
-    body += `<rect x="${round(tX)}" y="${round(topMargin - 22)}" width="${round(tW)}" height="22" rx="11" fill="#dc2626"/>`;
-    body += renderMultilineText(tX + tW / 2, topMargin - 11, [todayText], { fontSize: 11, fill: "#ffffff", fontWeight: 700 });
+    const todayCol = palette.todayColor || "#dc2626";
+    body += `<line x1="${round(todayX)}" y1="${round(topMargin - 2)}" x2="${round(todayX)}" y2="${round(plotBottom + 8)}" stroke="${todayCol}" stroke-width="2.6" stroke-dasharray="7 5"/>`;
+    body += `<rect x="${round(tX)}" y="${round(topMargin - 22)}" width="${round(tW)}" height="22" rx="11" fill="${todayCol}"/>`;
+    body += renderMultilineText(tX + tW / 2, topMargin - 11, [todayText], { fontSize: 11, fill: getContrastText(todayCol), fontWeight: 700 });
 
     return { svg: wrapSvg(body, canvasW, canvasH), width: canvasW, height: canvasH };
   }
@@ -954,7 +1028,7 @@
     // Top-left: 계획하기, Top-right: 지금 하기, Bottom-left: 버리기, Bottom-right: 맡기기
     body += `<rect x="${round(plotX)}" y="${round(plotY)}" width="${round(halfW)}" height="${round(halfH)}" fill="${palette.tint1}"/>`;
     body += `<rect x="${round(midX)}" y="${round(plotY)}" width="${round(halfW)}" height="${round(halfH)}" fill="${palette.tint2}"/>`;
-    body += `<rect x="${round(plotX)}" y="${round(midY)}" width="${round(halfW)}" height="${round(halfH)}" fill="#f8fafc"/>`;
+    body += `<rect x="${round(plotX)}" y="${round(midY)}" width="${round(halfW)}" height="${round(halfH)}" fill="${palette.surface}"/>`;
     body += `<rect x="${round(midX)}" y="${round(midY)}" width="${round(halfW)}" height="${round(halfH)}" fill="${palette.surface}"/>`;
 
     // Border & crosshairs
@@ -964,10 +1038,10 @@
 
     // Quadrant badge labels [topRight, topLeft, bottomRight, bottomLeft]
     const badges = [
-      { text: quadrants[0] || "지금 하기", x: plotX + plotW - 16, y: plotY + 16, anchor: "end", bg: palette.base, fg: "#ffffff" },
-      { text: quadrants[1] || "계획하기", x: plotX + 16, y: plotY + 16, anchor: "start", bg: palette.dark, fg: "#ffffff" },
-      { text: quadrants[2] || "맡기기", x: plotX + plotW - 16, y: plotY + plotH - 44, anchor: "end", bg: palette.mid, fg: "#ffffff" },
-      { text: quadrants[3] || "버리기", x: plotX + 16, y: plotY + plotH - 44, anchor: "start", bg: palette.tint2, fg: palette.deep }
+      { text: quadrants[0] || "지금 하기", x: plotX + plotW - 16, y: plotY + 16, anchor: "end", bg: palette.base, fg: getContrastText(palette.base) },
+      { text: quadrants[1] || "계획하기", x: plotX + 16, y: plotY + 16, anchor: "start", bg: palette.dark, fg: getContrastText(palette.dark) },
+      { text: quadrants[2] || "맡기기", x: plotX + plotW - 16, y: plotY + plotH - 44, anchor: "end", bg: palette.mid, fg: getContrastText(palette.mid) },
+      { text: quadrants[3] || "버리기", x: plotX + 16, y: plotY + plotH - 44, anchor: "start", bg: palette.tint2, fg: getContrastText(palette.tint2) }
     ];
     const badgeRects = [];
     badges.forEach((b) => {
@@ -1052,9 +1126,9 @@
       const highImp = p.it.y >= 50;
       const highUrg = p.it.x >= 50;
       const dotColor = highImp && highUrg ? palette.deep : highImp ? palette.base : highUrg ? palette.mid : palette.light;
-      body += `<rect x="${round(p.lx)}" y="${round(p.ly)}" width="${round(p.lw)}" height="${round(p.lh)}" rx="6" fill="rgba(255,255,255,0.92)" stroke="${palette.grid}" stroke-width="1"/>`;
+      body += `<rect x="${round(p.lx)}" y="${round(p.ly)}" width="${round(p.lw)}" height="${round(p.lh)}" rx="6" fill="${palette.chipBg || "rgba(255,255,255,0.92)"}" stroke="${palette.grid}" stroke-width="1"/>`;
       body += renderMultilineText(p.lx + p.lw / 2, p.ly + p.lh / 2, p.lines, { fontSize: lfs, lineHeight: lfs * 1.24, fill: palette.ink, fontWeight: 700 });
-      body += `<circle cx="${round(p.px)}" cy="${round(p.py)}" r="10.5" fill="#ffffff" stroke="${dotColor}" stroke-width="2.5"/>`;
+      body += `<circle cx="${round(p.px)}" cy="${round(p.py)}" r="10.5" fill="${palette.surface}" stroke="${dotColor}" stroke-width="2.5"/>`;
       body += `<circle cx="${round(p.px)}" cy="${round(p.py)}" r="5" fill="${dotColor}"/>`;
     });
 
@@ -1090,7 +1164,7 @@
     // Problem head box
     const headFit = fitTextInBox(problem, headW, headH, fs + 3, { minFontSize: 11, padX: 16, padY: 12, fontWeight: 800 });
     body += `<rect x="${round(headX)}" y="${round(spineY - headH / 2)}" width="${round(headW)}" height="${round(headH)}" rx="16" fill="${palette.deep}"/>`;
-    body += renderMultilineText(headX + headW / 2, spineY, headFit.lines, { fontSize: headFit.fontSize, lineHeight: headFit.lineHeight, fill: "#ffffff", fontWeight: 800 });
+    body += renderMultilineText(headX + headW / 2, spineY, headFit.lines, { fontSize: headFit.fontSize, lineHeight: headFit.lineHeight, fill: getContrastText(palette.deep), fontWeight: 800, fontFamily: palette.titleFont });
 
     // Categories alternating top/bottom
     const topCats = categories.filter((_, i) => i % 2 === 0);
@@ -1118,7 +1192,7 @@
         const catY = isTop ? tipY - catH - 4 : tipY + 4;
         const catFit = fitTextInBox(cat.name, catW, catH, fs, { minFontSize: 10, padX: 10, padY: 4, fontWeight: 700 });
         body += `<rect x="${round(catX)}" y="${round(catY)}" width="${round(catW)}" height="${round(catH)}" rx="8" fill="${palette.base}"/>`;
-        body += renderMultilineText(catX + catW / 2, catY + catH / 2, catFit.lines, { fontSize: catFit.fontSize, lineHeight: catFit.lineHeight, fill: "#ffffff", fontWeight: 700 });
+        body += renderMultilineText(catX + catW / 2, catY + catH / 2, catFit.lines, { fontSize: catFit.fontSize, lineHeight: catFit.lineHeight, fill: getContrastText(palette.base), fontWeight: 700 });
 
         // Sub-causes along rib
         const causes = cat.causes.slice(0, 4);
@@ -1233,7 +1307,7 @@
       const textFill = getContrastText(fill);
       const pctText = `${item.percent >= 10 ? item.percent.toFixed(1).replace(/\.0$/, "") : item.percent.toFixed(1)}%`;
 
-      body += `<rect x="${round(gx)}" y="${round(gy)}" width="${round(gw)}" height="${round(gh)}" rx="8" fill="${fill}" stroke="#ffffff" stroke-width="2"/>`;
+      body += `<rect x="${round(gx)}" y="${round(gy)}" width="${round(gw)}" height="${round(gh)}" rx="8" fill="${fill}" stroke="${palette.slideBg || "#ffffff"}" stroke-width="2"/>`;
 
       if (gw >= 68 && gh >= 56) {
         const nameFs = clamp(10, fs + Math.min(8, Math.sqrt((gw * gh) / 1100)), 24);
@@ -1363,7 +1437,7 @@
     nodes.forEach((n) => {
       const p = nodePos.get(n.id);
       const valText = `${formatNumber(n.total)}${unit}`;
-      nodeSvg += `<rect x="${round(p.x)}" y="${round(p.y)}" width="${round(p.w)}" height="${round(p.h)}" rx="4" fill="${p.color}" stroke="#ffffff" stroke-width="1.5"/>`;
+      nodeSvg += `<rect x="${round(p.x)}" y="${round(p.y)}" width="${round(p.w)}" height="${round(p.h)}" rx="4" fill="${p.color}" stroke="${palette.slideBg || "#ffffff"}" stroke-width="1.5"/>`;
 
       if (p.stage === 0) {
         const nameFit = wrapText(n.name, padL - 26, fs, 2, 700);
@@ -1416,9 +1490,15 @@
       };
     }
     const fontSize = clamp(10, Number(config.fontSize) || 13, 22);
-    const palette = resolveMonochromePalette(config.colorTheme || "theme", config.customColor, config.computedAccent);
+    const palette = resolveMonochromePalette(config.colorTheme || "theme", config.customColor, config.computedAccent, config.themeContext || null);
     const parsed = parser(rawText);
-    const result = renderer(parsed, palette, fontSize);
+    activeRenderPalette = palette;
+    let result;
+    try {
+      result = renderer(parsed, palette, fontSize);
+    } finally {
+      activeRenderPalette = null;
+    }
     const warnings = [];
     if (isFallbackParse(type, rawText, parsed, parser)) {
       warnings.push("입력 형식을 해석하지 못해 예시 데이터를 표시합니다.");
@@ -1464,7 +1544,7 @@
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
 
-  function exportPngFile(svgString, filenameBase = "diagram", scale = 2) {
+  function exportPngFile(svgString, filenameBase = "diagram", scale = 2, bgColor = "#ffffff") {
     if (typeof Image === "undefined" || typeof document === "undefined") {
       return Promise.reject(new Error("Canvas export is only supported in browser environments."));
     }
@@ -1484,7 +1564,7 @@
           canvas.width = w * scale;
           canvas.height = h * scale;
           const ctx = canvas.getContext("2d");
-          ctx.fillStyle = "#ffffff";
+          ctx.fillStyle = bgColor || "#ffffff";
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
           URL.revokeObjectURL(url);
