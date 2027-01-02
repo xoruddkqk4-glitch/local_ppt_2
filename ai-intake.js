@@ -161,6 +161,19 @@
     if (titleToggle) titleToggle.checked = !!overlays.applyToTitle;
     if (modalTitleToggle) modalTitleToggle.checked = !!overlays.applyToTitle;
 
+    function setOverlayPreviewImage(prefix, pos, dataUrl) {
+      const slot = $(`#${prefix}OverlayImgSlot_${pos}`);
+      if (!slot) return;
+      slot.innerHTML = "";
+      if (dataUrl) {
+        const img = document.createElement("img");
+        img.id = `${prefix}OverlayImg_${pos}`;
+        img.alt = "고정 오버레이 이미지 미리보기";
+        img.src = dataUrl;
+        slot.appendChild(img);
+      }
+    }
+
     ["intake", "modal"].forEach((prefix) => {
       ["tl", "tc", "tr", "bl", "bc", "br"].forEach((pos) => {
         const cfg = overlays[pos] || { text: "", image: "", size: "13px", weight: "700" };
@@ -168,7 +181,6 @@
         const sizeSelect = $(`#${prefix}OverlaySize_${pos}`);
         const weightSelect = $(`#${prefix}OverlayWeight_${pos}`);
         const prevBox = $(`#${prefix}OverlayImgPrev_${pos}`);
-        const imgTag = $(`#${prefix}OverlayImg_${pos}`);
 
         if (textInput) textInput.value = cfg.text || "";
         if (sizeSelect) sizeSelect.value = cfg.size || "13px";
@@ -176,11 +188,12 @@
 
         if (cfg.image) {
           overlayImages[prefix][pos] = cfg.image;
-          if (imgTag) imgTag.src = cfg.image;
+          setOverlayPreviewImage(prefix, pos, cfg.image);
           if (prevBox) { prevBox.hidden = false; prevBox.style.display = "flex"; }
           if (textInput) { textInput.hidden = true; textInput.style.display = "none"; }
         } else {
           overlayImages[prefix][pos] = "";
+          setOverlayPreviewImage(prefix, pos, "");
           if (prevBox) { prevBox.hidden = true; prevBox.style.display = "none"; }
           if (textInput) { textInput.hidden = false; textInput.style.display = "block"; }
         }
@@ -203,10 +216,14 @@
         if (textInput) { textInput.value = ""; textInput.hidden = false; textInput.style.display = "block"; }
         if (prevBox) { prevBox.hidden = true; prevBox.style.display = "none"; }
         overlayImages[prefix][pos] = "";
+        const slot = $(`#${prefix}OverlayImgSlot_${pos}`);
+        if (slot) slot.innerHTML = "";
       } else {
         if (textInput) { textInput.value = val; textInput.hidden = false; textInput.style.display = "block"; }
         if (prevBox) { prevBox.hidden = true; prevBox.style.display = "none"; }
         overlayImages[prefix][pos] = "";
+        const slot = $(`#${prefix}OverlayImgSlot_${pos}`);
+        if (slot) slot.innerHTML = "";
       }
     } else if (e.target && e.target.classList.contains("overlay-file-input")) {
       const file = e.target.files?.[0];
@@ -218,10 +235,19 @@
         reader.onload = (ev) => {
           const dataUrl = ev.target.result;
           overlayImages[prefix][pos] = dataUrl;
-          const imgTag = $(`#${prefix}OverlayImg_${pos}`);
           const prevBox = $(`#${prefix}OverlayImgPrev_${pos}`);
           const textInput = $(`#${prefix}OverlayText_${pos}`);
-          if (imgTag) imgTag.src = dataUrl;
+          const slot = $(`#${prefix}OverlayImgSlot_${pos}`);
+          if (slot) {
+            slot.innerHTML = "";
+            if (dataUrl) {
+              const img = document.createElement("img");
+              img.id = `${prefix}OverlayImg_${pos}`;
+              img.alt = "고정 오버레이 이미지 미리보기";
+              img.src = dataUrl;
+              slot.appendChild(img);
+            }
+          }
           if (prevBox) { prevBox.hidden = false; prevBox.style.display = "flex"; }
           if (textInput) { textInput.value = ""; textInput.hidden = true; textInput.style.display = "none"; }
         };
@@ -236,6 +262,8 @@
       const prefix = removeBtn.dataset.prefix;
       const pos = removeBtn.dataset.pos;
       overlayImages[prefix][pos] = "";
+      const slot = $(`#${prefix}OverlayImgSlot_${pos}`);
+      if (slot) slot.innerHTML = "";
       const prevBox = $(`#${prefix}OverlayImgPrev_${pos}`);
       const textInput = $(`#${prefix}OverlayText_${pos}`);
       const select = $(`select.overlay-preset-select[data-prefix="${prefix}"][data-pos="${pos}"]`);
@@ -536,15 +564,22 @@
       const sizeSelect = $(`#modalOverlaySize_${pos}`);
       const weightSelect = $(`#modalOverlayWeight_${pos}`);
       const prevBox = $(`#modalOverlayImgPrev_${pos}`);
-      const imgTag = $(`#modalOverlayImg_${pos}`);
+      const slot = $(`#modalOverlayImgSlot_${pos}`);
 
       if (textInput) textInput.value = cfg.text || "";
       if (sizeSelect) sizeSelect.value = cfg.size || "13px";
       if (weightSelect) weightSelect.value = cfg.weight || "700";
 
+      if (slot) slot.innerHTML = "";
       if (cfg.image) {
         overlayImages.modal[pos] = cfg.image;
-        if (imgTag) imgTag.src = cfg.image;
+        if (slot) {
+          const img = document.createElement("img");
+          img.id = `modalOverlayImg_${pos}`;
+          img.alt = "고정 오버레이 이미지 미리보기";
+          img.src = cfg.image;
+          slot.appendChild(img);
+        }
         if (prevBox) { prevBox.hidden = false; prevBox.style.display = "flex"; }
         if (textInput) { textInput.hidden = true; textInput.style.display = "none"; }
       } else {

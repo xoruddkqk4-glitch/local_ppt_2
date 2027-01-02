@@ -1617,6 +1617,7 @@ function applyThemePalette() {
     root.style.setProperty("--slide-bg", slideBg);
 
     const surfaceCard = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(255, 255, 255, 0.92)";
+    const surfaceCardOpaque = isDark ? `color-mix(in srgb, #ffffff 10%, ${slideBg})` : "#ffffff";
     const surfaceCardAlt = isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(15, 23, 42, 0.04)";
     const surfacePanel = isDark
       ? `color-mix(in srgb, ${accentVisible} 18%, rgba(255, 255, 255, 0.06))`
@@ -1654,6 +1655,7 @@ function applyThemePalette() {
       stage.style.setProperty("--blue", c2);
       stage.style.setProperty("--yellow", c3);
       stage.style.setProperty("--surface-card", surfaceCard);
+      stage.style.setProperty("--surface-card-opaque", surfaceCardOpaque);
       stage.style.setProperty("--surface-card-alt", surfaceCardAlt);
       stage.style.setProperty("--surface-panel", surfacePanel);
       stage.style.setProperty("--surface-border", surfaceBorder);
@@ -6689,6 +6691,15 @@ function addTableObject() {
   }
   snapshot();
 
+  // 본문이 수정되지 않은 기본 플레이스홀더 개조식 항목만으로 구성된 경우 겹침 방지를 위해 정리
+  const nonTitleObjects = page.objects.filter((obj) => obj.role !== "page-title");
+  if (
+    nonTitleObjects.length > 0 &&
+    nonTitleObjects.every((obj) => obj.item && isObjectDefaultPlaceholder(obj))
+  ) {
+    page.objects = page.objects.filter((obj) => obj.role === "page-title");
+  }
+
   const newTable = {
     id: createId("table"),
     type: "table",
@@ -10266,7 +10277,10 @@ function fitAllText() {
     grouped.set(key, texts);
   });
   grouped.forEach((texts, key) => {
-    const defaultMax = key && key.startsWith("page-title") ? 46 : 112;
+    let defaultMax = 96;
+    if (key && key.startsWith("page-title")) defaultMax = 46;
+    else if (key && key.startsWith("cover-title")) defaultMax = 76;
+    else if (key && key.startsWith("cover-subtitle")) defaultMax = 28;
     fitTextGroupToCommonSize(texts, 8, getTextGroupMaximum(texts, defaultMax));
   });
   fitBulletTextByLevel(bulletTexts);
@@ -10320,7 +10334,11 @@ function fitBulletTextByLevel(bulletTexts) {
     return true;
   });
   if (!list.length) return;
+  if (list.some((text) => text.clientWidth === 0 || text.clientHeight === 0)) return;
   const maxCap = getTextGroupMaximum(list, 72);
+
+  const savedAlign = list.map((text) => text.style.alignContent);
+  list.forEach((text) => { text.style.alignContent = "flex-start"; });
 
   const levelScales = { 1: 1.0, 2: 0.82, 3: 0.68, 4: 0.56, 5: 0.46 };
 
@@ -10348,28 +10366,48 @@ function fitBulletTextByLevel(bulletTexts) {
     else high = baseSize;
   }
 
-  list.forEach((text) => {
+  list.forEach((text, idx) => {
     const wrapper = text.closest(".canvas-object");
     const object = currentPage().objects.find((item) => item.id === wrapper?.dataset.objectId);
     const level = object ? clamp(1, Number(object.bulletLevel) || 1, 5) : 1;
     const scale = levelScales[level] || 0.46;
     const finalSize = Math.max(8, low * scale);
     text.style.setProperty("--object-font-size", `${finalSize}px`);
+    text.style.alignContent = savedAlign[idx];
   });
 }
 
 function fitTextGroupToCommonSize(texts, minimum, maximum) {
   if (!texts.length) return;
+  if (texts.some((text) => text.clientWidth === 0 || text.clientHeight === 0)) return;
+  const savedStyles = texts.map((text) => ({
+    alignContent: text.style.alignContent,
+    overflowWrap: text.style.overflowWrap,
+    isTitle: (() => {
+      const role = getTextObjectForElement(text)?.role;
+      return role === "cover-title" || role === "page-title";
+    })()
+  }));
+  texts.forEach((text, idx) => {
+    text.style.alignContent = "flex-start";
+    if (savedStyles[idx].isTitle) {
+      text.style.overflowWrap = "normal";
+    }
+  });
   let low = minimum;
   let high = maximum;
-  for (let attempt = 0; attempt < 9; attempt += 1) {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
     const size = (low + high) / 2;
     texts.forEach((text) => text.style.setProperty("--object-font-size", `${size}px`));
-    const fits = texts.every((text) => text.scrollWidth <= text.clientWidth + 1 && text.scrollHeight <= text.clientHeight + 1);
+    const fits = texts.every((text) => text.scrollWidth <= text.clientWidth && text.scrollHeight <= text.clientHeight);
     if (fits) low = size;
     else high = size;
   }
-  texts.forEach((text) => text.style.setProperty("--object-font-size", `${low}px`));
+  texts.forEach((text, idx) => {
+    text.style.setProperty("--object-font-size", `${low}px`);
+    text.style.alignContent = savedStyles[idx].alignContent;
+    text.style.overflowWrap = savedStyles[idx].overflowWrap;
+  });
 }
 
 function fitMindmapTextByLevel(mindTexts) {
@@ -15391,6 +15429,12 @@ if (typeof ResizeObserver !== "undefined") {
   }
 }
 updateStageScale();
+if (document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(() => {
+    updateStageScale();
+    requestAnimationFrame(fitAllText);
+  });
+}
 updateFilePathDisplay();
 checkLocalFsApiStatus();
 
