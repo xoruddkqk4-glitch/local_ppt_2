@@ -23,10 +23,20 @@ const STRUCTURED_LAYOUT_ROLES = new Set([
 const TABLE_LAYOUT_VARIANTS = new Set(["table", "tableStats"]);
 const ITEM_COUNT_ROLE_BY_VARIANT = { pairedCheckWarnings: "checklist-card" };
 const AI_TEMPLATES = new Set(["bullet", "mindmap", "object"]);
+const SVG_DIAGRAM_VARIANTS = new Set([
+  "flowchart", "mindmapSvg", "swimlane", "gantt", "quadrant", "fishbone", "treemap", "sankey"
+]);
+const REPORT_CHART_VARIANTS = new Set([
+  "semiGauge", "bulletChart", "concentricRings", "stepChart", "milestoneBar", "batteryChart", "waffleChart", "thermometerChart",
+  "line", "area", "divergingBar", "groupedBar", "slopeChart", "dumbbellChart", "scatterPlot", "funnelChart",
+  "donut", "stacked100Bar", "smallMultiples", "butterflyChart", "pictogramChart", "paretoChart", "histogramChart", "waterfallChart"
+]);
+const DUAL_MODE_CHART_VARIANTS = new Set(["line", "area", "donut"]);
+let activeChartTab = "progress";
 const AI_OBJECT_VARIANTS = {
   layout: new Set(["cards_1col", "cards_2col", "cards_3col", "cards_4col", "sideAccent_1col", "sideAccent_2col", "sideAccent_3col", "sideAccent_4col", "summaryLeft", "summaryRight", "summaryTop", "summaryBottom", "table", "tableStats", "image_full", "image_center", "image_left", "image_right", "image_top", "image_bottom"]),
-  diagram: new Set(["process", "timeline", "pyramid", "cycle", "chain", "ribbonArrow", "funnel", "venn", "target", "connectedCircles", "quadrant", "vs"]),
-  chart: new Set(["column", "bar", "donut", "pie", "area", "line"])
+  diagram: new Set(["process", "timeline", "pyramid", "cycle", "chain", "ribbonArrow", "funnel", "venn", "target", "connectedCircles", "quadrant", "vs", "flowchart", "mindmapSvg", "swimlane", "gantt", "fishbone", "treemap", "sankey"]),
+  chart: new Set(["column", "bar", "donut", "pie", "area", "line", "semiGauge", "bulletChart", "concentricRings", "stepChart", "milestoneBar", "batteryChart", "waffleChart", "thermometerChart", "divergingBar", "groupedBar", "slopeChart", "dumbbellChart", "scatterPlot", "funnelChart", "stacked100Bar", "smallMultiples", "butterflyChart", "pictogramChart", "paretoChart", "histogramChart", "waterfallChart"])
 };
 const AI_OBJECT_DEFAULT_VARIANTS = { layout: "cards", diagram: "process", chart: "column" };
 
@@ -188,6 +198,7 @@ function broadcastState() {
       bgm: state.bgm || null,
       pages: state.pages,
       currentPageIndex: state.currentPageIndex,
+      htmlScriptsAllowed: htmlScriptPolicy.allowed,
       fullscreenAnimStep: typeof fullscreenAnimStep !== "undefined" ? fullscreenAnimStep : 0
     });
   } catch (err) {
@@ -266,6 +277,192 @@ function escapeHtml(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
+}
+
+// ---------------- HTML 안전 처리 (html-safety.js 연동) ----------------
+// 새로 만든 문서·AI 문서는 사용자가 만든 콘텐츠이므로 허용, 불러온 파일은 확인 후 결정한다.
+// 발표 창은 편집 창이 SYNC_STATE로 허용 여부를 알려 주기 전까지 스크립트를 실행하지 않는다.
+const htmlScriptPolicy = { allowed: !isPresentMode, mode: isPresentMode ? "pending" : "session", fileKey: "", fileLabel: "", signature: "" };
+
+function sanitizeRichHtmlForRender(html) {
+  const safety = window.LpptHtmlSafety;
+  return safety?.sanitizeRichHtml ? safety.sanitizeRichHtml(html) : escapeHtml(String(html || "").replace(/<[^>]*>/g, ""));
+}
+
+function safeSvgColor(value, fallback) {
+  const safety = window.LpptHtmlSafety;
+  if (safety?.safeColor) return safety.safeColor(value, fallback);
+  return /^#[0-9a-f]{3,8}$/i.test(String(value || "")) ? value : fallback;
+}
+
+function resetHtmlScriptPolicy(allowed = true) {
+  htmlScriptPolicy.allowed = allowed;
+  htmlScriptPolicy.mode = allowed ? "session" : "deny";
+  htmlScriptPolicy.fileKey = "";
+  htmlScriptPolicy.fileLabel = "";
+  htmlScriptPolicy.signature = "";
+}
+
+/**
+ * 사용자가 직접 만든 문서(session)나 "항상 신뢰"한 문서를 저장하면, 저장 경로도 신뢰 목록에 갱신한다.
+ * ("이번만 실행"이나 "실행 안 함"으로 연 문서는 기억하지 않는다.)
+ */
+function rememberHtmlScriptTrustAfterSave(savedPath) {
+  const safety = window.LpptHtmlSafety;
+  if (!safety || !savedPath || !htmlScriptPolicy.allowed) return;
+  if (htmlScriptPolicy.mode !== "session" && htmlScriptPolicy.mode !== "always") return;
+  const info = safety.collectActiveContent(state.pages);
+  htmlScriptPolicy.fileKey = savedPath;
+  htmlScriptPolicy.fileLabel = savedPath;
+  htmlScriptPolicy.signature = info.signature;
+  if (info.count) safety.rememberTrust(savedPath, info.signature);
+}
+
+/** 불러온 파일의 html-card 스크립트 실행 여부를 결정한다(신뢰 기억 → 없으면 사용자에게 확인). */
+async function resolveHtmlScriptPolicyForPages(pages, fileKey, fileLabel) {
+  const safety = window.LpptHtmlSafety;
+  if (!safety) {
+    resetHtmlScriptPolicy(false);
+    return false;
+  }
+  const info = safety.collectActiveContent(pages);
+  htmlScriptPolicy.fileKey = String(fileKey || "");
+  htmlScriptPolicy.fileLabel = String(fileLabel || fileKey || "");
+  htmlScriptPolicy.signature = info.signature;
+  if (!info.count) {
+    htmlScriptPolicy.allowed = true;
+    htmlScriptPolicy.mode = "session";
+    return true;
+  }
+  if (fileKey && safety.isTrusted(fileKey, info.signature)) {
+    htmlScriptPolicy.allowed = true;
+    htmlScriptPolicy.mode = "always";
+    return true;
+  }
+  const choice = await safety.askScriptTrust({
+    fileLabel: htmlScriptPolicy.fileLabel,
+    count: info.count,
+    cardCount: info.cardCount,
+    canRemember: Boolean(fileKey)
+  });
+  htmlScriptPolicy.allowed = choice === "once" || choice === "always";
+  htmlScriptPolicy.mode = choice;
+  if (choice === "always") safety.rememberTrust(fileKey, info.signature);
+  return htmlScriptPolicy.allowed;
+}
+
+/** 차단 배지를 눌렀을 때 다시 묻는다. */
+async function reconsiderHtmlScriptTrust() {
+  const allowed = await resolveHtmlScriptPolicyForPages(state.pages, htmlScriptPolicy.fileKey, htmlScriptPolicy.fileLabel);
+  renderStage();
+  broadcastState();
+  if (allowed) showSaveToast("✅ HTML 카드 스크립트 실행을 허용했습니다.");
+}
+
+const htmlCardScriptWrappers = new Map();
+window.__lpptHtmlCardWrappers = htmlCardScriptWrappers;
+let htmlCardScriptSeq = 0;
+
+function getHtmlCardScriptHost(objectId) {
+  let root = document.getElementById("lpptHtmlScriptHost");
+  if (!root) {
+    root = document.createElement("div");
+    root.id = "lpptHtmlScriptHost";
+    root.hidden = true;
+    document.body.append(root);
+  }
+  let host = Array.from(root.children).find((el) => el.dataset.hostFor === String(objectId));
+  if (!host) {
+    host = document.createElement("div");
+    host.dataset.hostFor = String(objectId);
+    root.append(host);
+  }
+  return host;
+}
+
+/**
+ * html-card 안의 (비활성) <script>를 별도 호스트에서 실행한다.
+ * - 원본 <script>는 wrapper 안에 그대로 두어 편집·저장 시 패치 코드가 섭이지 않는다.
+ * - document/window.addEventListener 패치는 실행 직후 복원하고, window.onload는 이번 실행에서 지정된 경우에만 호출한다.
+ */
+function runHtmlCardScripts(wrapper, object) {
+  if (!wrapper?.isConnected) return;
+  const scripts = Array.from(wrapper.querySelectorAll("script"));
+  if (!scripts.length) return;
+  const host = getHtmlCardScriptHost(object.id);
+  host.replaceChildren();
+  // 이전 렌더에서 등록된 참조 정리(분리된 wrapper 누수 방지)
+  htmlCardScriptWrappers.forEach((value, key) => {
+    if (!value?.isConnected) htmlCardScriptWrappers.delete(key);
+  });
+  const token = `w${++htmlCardScriptSeq}`;
+  htmlCardScriptWrappers.set(token, wrapper);
+
+  const runAt = (index) => {
+    if (index >= scripts.length) return;
+    const oldScript = scripts[index];
+    try {
+      const type = (oldScript.getAttribute("type") || "").trim().toLowerCase();
+      if (type && !["text/javascript", "application/javascript", "module"].includes(type)) {
+        runAt(index + 1);
+        return;
+      }
+      const newScript = document.createElement("script");
+      Array.from(oldScript.attributes).forEach((attr) => {
+        try { newScript.setAttribute(attr.name, attr.value); } catch (err) {}
+      });
+      if (oldScript.src) {
+        newScript.onload = () => runAt(index + 1);
+        newScript.onerror = () => runAt(index + 1);
+        host.append(newScript);
+        return;
+      }
+      const code = oldScript.textContent;
+      if (code && code.trim()) {
+        newScript.textContent = `
+(function(wrapper) {
+  var __origAddEv = document.addEventListener;
+  var __origWinAddEv = window.addEventListener;
+  var __prevOnload = window.onload;
+  var __ready = document.readyState === 'complete' || document.readyState === 'interactive';
+  var __fire = function(target, listener, type) {
+    try {
+      if (typeof listener === 'function') listener.call(target, new Event(type));
+      else if (listener && typeof listener.handleEvent === 'function') listener.handleEvent(new Event(type));
+    } catch (e) { console.error(e); }
+  };
+  document.addEventListener = function(type, listener, options) {
+    if ((type === 'DOMContentLoaded' || type === 'load') && __ready) __fire(document, listener, type);
+    else __origAddEv.call(document, type, listener, options);
+  };
+  window.addEventListener = function(type, listener, options) {
+    if ((type === 'load' || type === 'DOMContentLoaded') && __ready) __fire(window, listener, type);
+    else __origWinAddEv.call(window, type, listener, options);
+  };
+  try {
+${code}
+  } catch (err) {
+    console.warn("HTML slide script notice:", err);
+  } finally {
+    document.addEventListener = __origAddEv;
+    window.addEventListener = __origWinAddEv;
+    if (window.onload !== __prevOnload) {
+      var __fn = window.onload;
+      window.onload = __prevOnload;
+      if (typeof __fn === 'function' && __ready) { try { __fn.call(window, new Event('load')); } catch (e) {} }
+    }
+  }
+})(window.__lpptHtmlCardWrappers && window.__lpptHtmlCardWrappers.get(${JSON.stringify(token)}));
+`;
+      }
+      host.append(newScript);
+      runAt(index + 1);
+    } catch (err) {
+      console.warn("HTML slide script re-hydration warning:", err);
+      runAt(index + 1);
+    }
+  };
+  runAt(0);
 }
 
 function updateFilePathDisplay() {
@@ -446,7 +643,8 @@ const state = {
   selectedIds: new Set(),
   activeTextObjectId: null,
   guides: [],
-  history: []
+  history: [],
+  redoStack: []
 };
 
 // ============================================================================
@@ -988,7 +1186,15 @@ const bgmController = {
       audioEl.volume = this.isMuted ? 0 : vol;
     }
     if (typeof renderBgmControls === "function") renderBgmControls();
-    if (typeof renderPresentBgmOverlay === "function") renderPresentBgmOverlay();
+    // 슬라이더를 드래그하는 중에는 오버레이 전체를 다시 그리지 않고 음소거 아이콘만 갱신한다
+    // (innerHTML로 다시 만들면 잡고 있던 슬라이더가 사라져 드래그가 끊긴다).
+    const overlay = typeof stage !== "undefined" && stage ? stage.querySelector("#bgmPresentControl") : null;
+    const muteBtn = overlay?.querySelector("[data-bgm-action='mute']");
+    if (muteBtn && overlay.querySelector(".bgm-present-volume")) {
+      muteBtn.textContent = this.isMuted ? "🔇" : "🔊";
+    } else if (typeof renderPresentBgmOverlay === "function") {
+      renderPresentBgmOverlay();
+    }
   }
 };
 
@@ -1367,42 +1573,77 @@ function currentPage() {
   return state.pages[state.currentPageIndex];
 }
 
-function snapshot() {
-  commitActiveTextEditing();
-  state.history.push(JSON.stringify({
+function serializeHistoryState() {
+  return JSON.stringify({
     design: state.design,
     customPalette: state.customPalette,
     fixedOverlays: state.fixedOverlays,
     bgm: state.bgm || null,
     pages: state.pages,
     currentPageIndex: state.currentPageIndex
-  }));
-  if (state.history.length > MAX_HISTORY) state.history.shift();
-  updateUndoButton();
+  });
 }
 
-function undo() {
-  const value = state.history.pop();
-  if (!value) return;
+function restoreHistoryState(value) {
   const restored = JSON.parse(value);
   state.design = restored.design;
   state.customPalette = restored.customPalette || null;
   state.fixedOverlays = restored.fixedOverlays || defaultFixedOverlays();
   state.bgm = sanitizeBgmConfig(restored.bgm, false);
   state.pages = restored.pages;
-  state.currentPageIndex = restored.currentPageIndex;
+  state.currentPageIndex = clamp(0, Number(restored.currentPageIndex) || 0, Math.max(0, state.pages.length - 1));
   state.selectedPageIndices = new Set([state.currentPageIndex]);
   state.pageSelectionAnchor = state.currentPageIndex;
   state.selectedIds.clear();
+  state.selectedCell = null;
+  state.selectedCells = null;
   state.guides = [];
   bgmController.stopPreview();
   hideTextToolbar();
   render();
 }
 
+function snapshot() {
+  commitActiveTextEditing();
+  state.history.push(serializeHistoryState());
+  if (state.history.length > MAX_HISTORY) state.history.shift();
+  // 새 편집이 시작되면 다시 실행(Redo) 기록은 무효가 된다.
+  state.redoStack = [];
+  updateUndoButton();
+}
+
+function undo() {
+  commitActiveTextEditing();
+  const value = state.history.pop();
+  if (!value) {
+    showSaveToast("↩️ 더 되돌릴 작업이 없습니다.");
+    return false;
+  }
+  if (!Array.isArray(state.redoStack)) state.redoStack = [];
+  state.redoStack.push(serializeHistoryState());
+  if (state.redoStack.length > MAX_HISTORY) state.redoStack.shift();
+  restoreHistoryState(value);
+  return true;
+}
+
+function redo() {
+  commitActiveTextEditing();
+  const value = Array.isArray(state.redoStack) ? state.redoStack.pop() : null;
+  if (!value) {
+    showSaveToast("↪️ 다시 실행할 작업이 없습니다.");
+    return false;
+  }
+  state.history.push(serializeHistoryState());
+  if (state.history.length > MAX_HISTORY) state.history.shift();
+  restoreHistoryState(value);
+  return true;
+}
+
 function updateUndoButton() {
   const undoBtn = $("#undoButton");
   if (undoBtn) undoBtn.disabled = state.history.length === 0;
+  const redoBtn = $("#redoButton");
+  if (redoBtn) redoBtn.disabled = !Array.isArray(state.redoStack) || state.redoStack.length === 0;
 }
 
 function getCustomUserImages(page) {
@@ -1877,10 +2118,20 @@ function buildObjectTemplate(page, itemCount) {
     if (page.variant === "venn") addVennDiagram(page, count);
     if (page.variant === "target") addTargetDiagram(page, count);
     if (page.variant === "connectedCircles") addConnectedCirclesDiagram(page, count);
-    if (page.variant === "quadrant") addQuadrantDiagram(page);
+    if (page.variant === "quadrant") {
+      if (page.quadrantLegacyMode === true) addQuadrantDiagram(page);
+      else addSvgDiagram(page, "quadrant");
+    }
     if (page.variant === "vs") addVsDiagram(page);
+    if (SVG_DIAGRAM_VARIANTS.has(page.variant) && page.variant !== "quadrant") {
+      addSvgDiagram(page, page.variant);
+    }
   } else if (page.objectCategory === "chart") {
-    addChart(page, page.variant);
+    if (REPORT_CHART_VARIANTS.has(page.variant) && !(DUAL_MODE_CHART_VARIANTS.has(page.variant) && page.chartLegacyMode === true)) {
+      addReportChart(page, page.variant);
+    } else {
+      addChart(page, page.variant);
+    }
   }
 }
 
@@ -2099,6 +2350,36 @@ function getLayoutContentSnapshot(page) {
     })));
   }
 
+  const svgDiag = page.objects.find((object) => object.type === "svg-diagram");
+  if (!blocks.length && Array.isArray(svgDiag?.sourceBlocks) && svgDiag.sourceBlocks.length) {
+    blocks.push(...svgDiag.sourceBlocks.map((block) => ({ ...block })));
+  }
+  if (!blocks.length && svgDiag?.rawText) {
+    const rawLines = String(svgDiag.rawText).split("\n").map((l) => l.trim()).filter((l) => l && !/^(X축|Y축|사분면|오늘|단위)\s*[:：]/i.test(l));
+    blocks.push(...rawLines.slice(0, 8).map((line, index) => ({
+      type: "text",
+      role: "diagram-source",
+      text: line,
+      x: svgDiag.x,
+      y: svgDiag.y + (index / Math.max(rawLines.length, 1)) * svgDiag.h
+    })));
+  }
+
+  const reportChart = page.objects.find((object) => object.type === "report-chart");
+  if (!blocks.length && Array.isArray(reportChart?.sourceBlocks) && reportChart.sourceBlocks.length) {
+    blocks.push(...reportChart.sourceBlocks.map((block) => ({ ...block })));
+  }
+  if (!blocks.length && reportChart?.rawText) {
+    const rawLines = String(reportChart.rawText).split("\n").map((l) => l.trim()).filter((l) => l && !/^(제목|부제|단위|X축|Y축|시리즈|시점|구성|기간|아이콘|단위값)\s*[:：]/i.test(l));
+    blocks.push(...rawLines.slice(0, 8).map((line, index) => ({
+      type: "text",
+      role: "chart-source",
+      text: line,
+      x: reportChart.x,
+      y: reportChart.y + (index / Math.max(rawLines.length, 1)) * reportChart.h
+    })));
+  }
+
   const titleObj = page.objects.find((object) => object.role === "page-title")
     || page.objects.find((object) => object.root || object.role === "mind-root")
     || null;
@@ -2116,8 +2397,19 @@ function getLayoutContentSnapshot(page) {
     title: titleObj,
     blocks,
     tableCells: table?.cells.map((row) => [...row]) || null,
+    tableFormat: table ? cloneTableFormat(table) : null,
     chartData
   };
+}
+
+// 표 레이아웃 전환 시 셀 텍스트와 함께 서식·병합·크기도 옮기기 위한 스냅샷
+const TABLE_FORMAT_KEYS = ["cellHtml", "cellStyles", "mergedCells", "colWidths", "rowHeights", "userEditedCells"];
+function cloneTableFormat(table) {
+  const format = {};
+  TABLE_FORMAT_KEYS.forEach((key) => {
+    if (table[key] !== undefined && table[key] !== null) format[key] = JSON.parse(JSON.stringify(table[key]));
+  });
+  return format;
 }
 
 function saveMindmapSnapshotIfActive(page) {
@@ -2225,7 +2517,10 @@ function applyBulletTemplatePreservingContent(page) {
       textAlign: block.isCustomTextAlign ? block.textAlign : "left",
       isCustomTextAlign: Boolean(block.isCustomTextAlign),
       isUserEdited: Boolean(block.isUserEdited),
-      animOrder: block.animOrder
+      animOrder: block.animOrder,
+      animType: block.animType,
+      animIn: block.animIn,
+      animOut: block.animOut
     });
   });
 
@@ -2369,6 +2664,9 @@ function applyMindmapTemplatePreservingContent(page) {
 
         const newNode = createMindNode(String(block.text || "").trim() || `노드 ${index + 1}`, parentId, level);
         lastNodeAtLevel[level] = newNode.id;
+        for (let l = level + 1; l <= 6; l++) {
+          delete lastNodeAtLevel[l];
+        }
         copyRelayoutTextProperties(newNode, block);
         restoredNodes.push(newNode);
       }
@@ -2423,6 +2721,9 @@ function applyMindmapTemplatePreservingContent(page) {
     if (typeof block.animOrder === "number" && block.animOrder > 0) {
       node.animOrder = block.animOrder;
     }
+    ["animType", "animIn", "animOut"].forEach((key) => {
+      if (block[key] !== undefined && block[key] !== null) node[key] = block[key];
+    });
     return node;
   });
 
@@ -2477,6 +2778,8 @@ function applySnapshotBlocksToTargets(blocks, targets) {
   if (blocks.length > targets.length && targets.length) {
     const overflow = blocks.slice(targets.length).map((block) => block.text).join("\n");
     targets.at(-1).text = `${targets.at(-1).text}\n${overflow}`.trim();
+    // 리치 텍스트(html)가 있으면 렌더가 html을 우선해 넘친 내용이 보이지 않으므로 텍스트 기준으로 되돌린다.
+    delete targets.at(-1).html;
     const anyUserEdited = blocks.slice(targets.length - 1).some((b) => b.isUserEdited);
     if (!anyUserEdited) {
       targets.at(-1).isUserEdited = false;
@@ -2521,6 +2824,16 @@ function changeLayoutVariantPreservingContent(page, variant) {
   if (table) {
     if (snapshotContent.tableCells) {
       table.cells = snapshotContent.tableCells;
+      if (snapshotContent.tableFormat) {
+        const rowCount = table.cells.length;
+        const colCount = table.cells[0]?.length || 0;
+        Object.entries(snapshotContent.tableFormat).forEach(([key, value]) => {
+          // colWidths/rowHeights는 표 크기가 일치할 때만 유효
+          if (key === "colWidths" && (!Array.isArray(value) || value.length !== colCount)) return;
+          if (key === "rowHeights" && (!Array.isArray(value) || value.length !== rowCount)) return;
+          table[key] = JSON.parse(JSON.stringify(value));
+        });
+      }
     } else {
       const validBlocks = snapshotContent.blocks.filter((b) => String(b.text || "").trim() && b.text.trim() !== "내용");
       table.cells = [
@@ -2543,6 +2856,40 @@ function changeDiagramVariantPreservingContent(page, variant) {
   page.template = "object";
   page.objectCategory = "diagram";
   page.variant = variant;
+
+  if (SVG_DIAGRAM_VARIANTS.has(variant)) {
+    // Switching into quadrant via template picker defaults to the upgraded 2x2 SVG matrix
+    page.quadrantLegacyMode = false;
+    const samples = window.PptSvgDiagramSamples;
+    const titleText = snapshotContent.title?.text || "";
+    const previousSvg = page.objects.find((o) => o.type === "svg-diagram");
+    const keepOwnText = previousSvg && previousSvg.diagramType === variant && previousSvg.rawText;
+    const rawText = keepOwnText
+      ? previousSvg.rawText
+      : samples?.fromBlocksToDiagramText
+        ? samples.fromBlocksToDiagramText(variant, snapshotContent.blocks, titleText)
+        : (samples?.getDefaultText?.(variant) || "");
+
+    buildObjectTemplate(page, getDiagramDefaultCount(variant));
+    restoreSnapshotTitle(page, snapshotContent);
+
+    const svgObj = page.objects.find((o) => o.type === "svg-diagram");
+    if (svgObj) {
+      svgObj.rawText = rawText;
+      svgObj.sourceBlocks = snapshotContent.blocks.map((b) => ({
+        type: "text",
+        role: b.role || "diagram-source",
+        text: String(b.text || ""),
+        x: Number(b.x) || 0,
+        y: Number(b.y) || 0
+      }));
+      if (previousSvg?.diagramConfig) {
+        svgObj.diagramConfig = { ...previousSvg.diagramConfig };
+      }
+    }
+    return;
+  }
+
   const count = clamp(
     getDiagramMinimumCount(variant),
     snapshotContent.blocks.length || getDiagramDefaultCount(variant),
@@ -2613,6 +2960,38 @@ function changeChartVariantPreservingContent(page, variant) {
     fontSize: block.fontSize,
     textAlign: block.textAlign
   }));
+
+  if (REPORT_CHART_VARIANTS.has(variant)) {
+    const prevReport = page.objects.find((o) => o.type === "report-chart");
+    const samples = window.PptReportChartSamples;
+    const legacyChart = page.objects.find((o) => o.type === "chart");
+    let rawText = "";
+    if (prevReport && prevReport.chartType === variant && prevReport.rawText) {
+      rawText = prevReport.rawText;
+    } else if (legacyChart && DUAL_MODE_CHART_VARIANTS.has(variant) && samples?.fromLegacyChartToReportText) {
+      rawText = samples.fromLegacyChartToReportText(variant, getChartData(legacyChart), snapshotContent.title?.text || "");
+    } else {
+      rawText = samples?.getDefaultText?.(variant) || "";
+    }
+
+    page.template = "object";
+    page.objectCategory = "chart";
+    page.variant = variant;
+    page.chartLegacyMode = false;
+    buildObjectTemplate(page, 4);
+    restoreSnapshotTitle(page, snapshotContent);
+
+    const rc = page.objects.find((o) => o.type === "report-chart");
+    if (rc) {
+      rc.rawText = rawText;
+      rc.sourceBlocks = sourceBlocks;
+      if (prevReport?.chartConfig) {
+        rc.chartConfig = { ...prevReport.chartConfig };
+      }
+    }
+    return;
+  }
+
   let data = snapshotContent.chartData.length >= CHART_MIN_ITEMS
     ? snapshotContent.chartData
     : chartDataFromTable(snapshotContent.tableCells);
@@ -2621,6 +3000,7 @@ function changeChartVariantPreservingContent(page, variant) {
   page.template = "object";
   page.objectCategory = "chart";
   page.variant = variant;
+  page.chartLegacyMode = true;
   buildObjectTemplate(page, Math.max(data.length, CHART_MIN_ITEMS));
   restoreSnapshotTitle(page, snapshotContent);
   const chart = page.objects.find((object) => object.type === "chart");
@@ -3256,6 +3636,196 @@ function addChart(page, variant) {
   });
 }
 
+function addReportChart(page, variant, rawTextOverride) {
+  const samples = window.PptReportChartSamples;
+  const rawText = typeof rawTextOverride === "string" && rawTextOverride.trim()
+    ? rawTextOverride
+    : (samples?.getDefaultText?.(variant) || "");
+  page.objects.push({
+    id: createId("rchart"),
+    type: "report-chart",
+    role: `report-chart-${variant}`,
+    chartType: variant,
+    rawText,
+    chartConfig: {
+      fontSize: 13,
+      colorTheme: "theme",
+      customColor: "#2563eb"
+    },
+    x: 4,
+    y: 18,
+    w: 92,
+    h: 77,
+    item: false
+  });
+}
+
+function getActiveReportChart(page) {
+  if (!page || !Array.isArray(page.objects)) return null;
+  if (state.selectedIds.size > 0) {
+    const selected = page.objects.find((o) => state.selectedIds.has(o.id) && o.type === "report-chart");
+    if (selected) return selected;
+  }
+  return page.objects.find((o) => o.type === "report-chart") || null;
+}
+
+function isLegacyDualChartPage(page) {
+  if (!page || page.objectCategory !== "chart" || !DUAL_MODE_CHART_VARIANTS.has(page.variant)) return false;
+  if (page.objects.some((o) => o.type === "report-chart")) return false;
+  return page.objects.some((o) => o.type === "chart" && DUAL_MODE_CHART_VARIANTS.has(o.chartType));
+}
+
+function toggleReportChartMode(page) {
+  if (!page || page.objectCategory !== "chart" || !DUAL_MODE_CHART_VARIANTS.has(page.variant)) return;
+  snapshot();
+  const snapshotContent = getLayoutContentSnapshot(page);
+  const legacyNow = isLegacyDualChartPage(page);
+  const samples = window.PptReportChartSamples;
+  if (legacyNow) {
+    page.chartLegacyMode = false;
+    const oldChart = page.objects.find((o) => o.type === "chart");
+    const rawText = samples?.fromLegacyChartToReportText
+      ? samples.fromLegacyChartToReportText(page.variant, oldChart ? getChartData(oldChart) : [], snapshotContent.title?.text || "")
+      : (samples?.getDefaultText?.(page.variant) || "");
+    buildObjectTemplate(page, 4);
+    restoreSnapshotTitle(page, snapshotContent);
+    const rc = page.objects.find((o) => o.type === "report-chart");
+    if (rc) rc.rawText = rawText;
+  } else {
+    page.chartLegacyMode = true;
+    const rc = page.objects.find((o) => o.type === "report-chart");
+    let extracted = [];
+    if (rc && samples?.parsers?.[page.variant]) {
+      const parsed = samples.parsers[page.variant](rc.rawText || "");
+      if (Array.isArray(parsed.points)) extracted = parsed.points.map((pt) => ({ label: pt.label, value: Math.max(0, pt.value) }));
+      else if (Array.isArray(parsed.items)) extracted = parsed.items.map((it) => ({ label: it.label, value: Math.max(0, it.value) }));
+    }
+    buildObjectTemplate(page, Math.max(extracted.length, CHART_MIN_ITEMS));
+    restoreSnapshotTitle(page, snapshotContent);
+    const ch = page.objects.find((o) => o.type === "chart");
+    if (ch && extracted.length >= CHART_MIN_ITEMS) ch.data = extracted.slice(0, CHART_MAX_ITEMS);
+  }
+  state.selectedIds.clear();
+  render();
+}
+
+function getReportChartRenderResult(object) {
+  const engine = window.PptReportChartEngine;
+  if (!engine || typeof engine.render !== "function") {
+    return { svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675"><text x="600" y="340" text-anchor="middle" fill="#475569">보고용 차트 엔진을 불러오는 중입니다...</text></svg>', width: 1200, height: 675 };
+  }
+  const cfg = object.chartConfig || { fontSize: 13, colorTheme: "theme", customColor: "#2563eb" };
+  try {
+    return engine.render(object.chartType, object.rawText || "", {
+      fontSize: cfg.fontSize || 13,
+      colorTheme: cfg.colorTheme || "theme",
+      customColor: cfg.customColor || "#2563eb",
+      computedAccent: getResolvedStageAccentColor()
+    });
+  } catch (err) {
+    // 렌더 예외 하나로 슬라이드 전체 화면이 멈추지 않도록 오류 안내 SVG를 돌려준다.
+    console.error("Report chart render error:", err);
+    return getSvgRenderErrorResult("차트를 그리는 중 오류가 발생했습니다. 입력 데이터를 확인하세요.");
+  }
+}
+
+function exportSvgPngSafely(engine, svg, fileName) {
+  if (!engine?.exportPngFile) {
+    showSaveToast("⚠️ PNG 내보내기 기능을 불러오지 못했습니다.");
+    return;
+  }
+  Promise.resolve()
+    .then(() => engine.exportPngFile(svg, fileName, 2))
+    .catch((err) => {
+      console.error("PNG export error:", err);
+      showSaveToast("⚠️ PNG 파일을 만들지 못했습니다. SVG로 내보내기를 사용해 보세요.");
+    });
+}
+
+function getSvgRenderErrorResult(message) {
+  return {
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675"><rect x="1" y="1" width="1198" height="673" fill="#fef2f2" stroke="#fca5a5" stroke-dasharray="8 6"/><text x="600" y="340" text-anchor="middle" font-size="28" fill="#b91c1c">${escapeHtml(message)}</text></svg>`,
+    width: 1200,
+    height: 675,
+    renderError: true
+  };
+}
+
+function createReportChartElement(object) {
+  if (!object.chartConfig) {
+    object.chartConfig = { fontSize: 13, colorTheme: "theme", customColor: "#2563eb" };
+  }
+  const wrapper = document.createElement("div");
+  wrapper.className = `report-chart-object report-chart-${object.chartType}`;
+
+  const viewport = document.createElement("div");
+  viewport.className = "report-chart-viewport";
+  viewport.innerHTML = getReportChartRenderResult(object).svg;
+
+  const quickbar = document.createElement("div");
+  quickbar.className = "svg-diagram-quickbar";
+  quickbar.setAttribute("aria-label", "차트 빠른 도구");
+
+  const editBtn = document.createElement("button");
+  editBtn.type = "button";
+  editBtn.className = "svg-diagram-quick-btn";
+  editBtn.textContent = "📝 데이터";
+  editBtn.title = "차트 데이터 편집 창 열기";
+  editBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+  editBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openReportChartEditorModal(object);
+  });
+
+  const svgBtn = document.createElement("button");
+  svgBtn.type = "button";
+  svgBtn.className = "svg-diagram-quick-btn";
+  svgBtn.textContent = "SVG";
+  svgBtn.title = "SVG 파일 다운로드";
+  svgBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+  svgBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const res = getReportChartRenderResult(object);
+    const label = charts[object.chartType]?.name || object.chartType;
+    window.PptReportChartEngine?.exportSvgFile?.(res.svg, `local-ppt-${label}`);
+  });
+
+  const pngBtn = document.createElement("button");
+  pngBtn.type = "button";
+  pngBtn.className = "svg-diagram-quick-btn";
+  pngBtn.textContent = "PNG";
+  pngBtn.title = "고해상도 PNG 이미지 다운로드";
+  pngBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+  pngBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const res = getReportChartRenderResult(object);
+    const label = charts[object.chartType]?.name || object.chartType;
+    exportSvgPngSafely(window.PptReportChartEngine, res.svg, `local-ppt-${label}`);
+  });
+
+  quickbar.append(editBtn, svgBtn, pngBtn);
+  wrapper.append(viewport, quickbar);
+
+  wrapper.addEventListener("dblclick", (event) => {
+    if (document.fullscreenElement || isPresentMode || isAnimMode) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openReportChartEditorModal(object);
+  });
+
+  return wrapper;
+}
+
+function updateActiveReportChartViewport(object) {
+  if (!object || !stage) return;
+  const el = stage.querySelector(`[data-object-id="${object.id}"] .report-chart-viewport`);
+  if (!el) {
+    renderStage();
+    return;
+  }
+  el.innerHTML = getReportChartRenderResult(object).svg;
+}
+
 function getChartData(object) {
   const fallback = CHART_DEFAULT_DATA[object.chartType] || CHART_DEFAULT_DATA.column;
   const source = Array.isArray(object.data) && object.data.length ? object.data : fallback.map(([label, value]) => ({ label, value }));
@@ -3313,6 +3883,192 @@ function getLayoutMaximumCount(variant) {
   return MAX_ITEMS;
 }
 
+function addSvgDiagram(page, variant, rawTextOverride) {
+  const samples = window.PptSvgDiagramSamples;
+  const rawText = typeof rawTextOverride === "string" && rawTextOverride.trim()
+    ? rawTextOverride
+    : (samples?.getDefaultText?.(variant) || "");
+  page.objects.push({
+    id: createId("svgdiag"),
+    type: "svg-diagram",
+    role: `svg-diagram-${variant}`,
+    diagramType: variant,
+    rawText,
+    diagramConfig: {
+      fontSize: 13,
+      colorTheme: "theme",
+      customColor: "#2563eb"
+    },
+    x: 4,
+    y: 18,
+    w: 92,
+    h: 77,
+    item: false
+  });
+}
+
+function getActiveSvgDiagram(page) {
+  if (!page || !Array.isArray(page.objects)) return null;
+  if (state.selectedIds.size > 0) {
+    const selected = page.objects.find((o) => state.selectedIds.has(o.id) && o.type === "svg-diagram");
+    if (selected) return selected;
+  }
+  return page.objects.find((o) => o.type === "svg-diagram") || null;
+}
+
+function isLegacyQuadrantPage(page) {
+  if (!page || page.objectCategory !== "diagram" || page.variant !== "quadrant") return false;
+  if (page.objects.some((o) => o.type === "svg-diagram")) return false;
+  return Boolean(page.quadrantLegacyMode) || page.objects.some((o) => o.role === "quadrant-item");
+}
+
+function toggleQuadrantMode(page) {
+  if (!page || page.objectCategory !== "diagram" || page.variant !== "quadrant") return;
+  snapshot();
+  const snapshotContent = getLayoutContentSnapshot(page);
+  const legacyNow = isLegacyQuadrantPage(page);
+  if (legacyNow) {
+    page.quadrantLegacyMode = false;
+    const samples = window.PptSvgDiagramSamples;
+    const rawText = samples?.fromBlocksToDiagramText
+      ? samples.fromBlocksToDiagramText("quadrant", snapshotContent.blocks, snapshotContent.title?.text || "")
+      : (samples?.getDefaultText?.("quadrant") || "");
+    buildObjectTemplate(page, 4);
+    restoreSnapshotTitle(page, snapshotContent);
+    const svgObj = page.objects.find((o) => o.type === "svg-diagram");
+    if (svgObj) {
+      svgObj.rawText = rawText;
+      svgObj.sourceBlocks = snapshotContent.blocks.map((b) => ({ type: "text", role: b.role || "quadrant-item", text: String(b.text || "") }));
+    }
+  } else {
+    page.quadrantLegacyMode = true;
+    const svgObj = page.objects.find((o) => o.type === "svg-diagram");
+    const parsedItems = window.PptSvgDiagramSamples?.parsers?.quadrant?.(svgObj?.rawText || "")?.quadrants;
+    buildObjectTemplate(page, 4);
+    restoreSnapshotTitle(page, snapshotContent);
+    const targets = page.objects.filter((o) => o.role === "quadrant-item");
+    if (Array.isArray(parsedItems) && parsedItems.length >= 4 && targets.length >= 4) {
+      // Map [topRight, topLeft, bottomRight, bottomLeft] to 2x2 grid order [topLeft, topRight, bottomLeft, bottomRight]
+      const gridLabels = [parsedItems[1], parsedItems[0], parsedItems[3], parsedItems[2]];
+      targets.forEach((t, i) => {
+        if (gridLabels[i]) t.text = gridLabels[i];
+      });
+    } else {
+      applySnapshotBlocksToTargets(snapshotContent.blocks, targets);
+    }
+  }
+  state.selectedIds.clear();
+  render();
+}
+
+function getResolvedStageAccentColor() {
+  try {
+    const target = stage || document.body;
+    const cs = getComputedStyle(target);
+    const val = (cs.getPropertyValue("--content-accent") || cs.getPropertyValue("--blue") || "").trim();
+    if (val) return val;
+  } catch {
+    // Fallback
+  }
+  return "#2563eb";
+}
+
+function getSvgDiagramRenderResult(object) {
+  const engine = window.PptSvgDiagramEngine;
+  if (!engine || typeof engine.render !== "function") {
+    return { svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675"><text x="600" y="340" text-anchor="middle" fill="#475569">SVG 엔진을 불러오는 중입니다...</text></svg>', width: 1200, height: 675 };
+  }
+  const cfg = object.diagramConfig || { fontSize: 13, colorTheme: "theme", customColor: "#2563eb" };
+  try {
+    return engine.render(object.diagramType, object.rawText || "", {
+      fontSize: cfg.fontSize || 13,
+      colorTheme: cfg.colorTheme || "theme",
+      customColor: cfg.customColor || "#2563eb",
+      computedAccent: getResolvedStageAccentColor()
+    });
+  } catch (err) {
+    console.error("SVG diagram render error:", err);
+    return getSvgRenderErrorResult("다이어그램을 그리는 중 오류가 발생했습니다. 입력 내용을 확인하세요.");
+  }
+}
+
+function createSvgDiagramElement(object) {
+  if (!object.diagramConfig) {
+    object.diagramConfig = { fontSize: 13, colorTheme: "theme", customColor: "#2563eb" };
+  }
+  const wrapper = document.createElement("div");
+  wrapper.className = `svg-diagram-object svg-diagram-${object.diagramType}`;
+
+  const viewport = document.createElement("div");
+  viewport.className = "svg-diagram-viewport";
+  const rendered = getSvgDiagramRenderResult(object);
+  viewport.innerHTML = rendered.svg;
+
+  const quickbar = document.createElement("div");
+  quickbar.className = "svg-diagram-quickbar";
+  quickbar.setAttribute("aria-label", "다이어그램 빠른 도구");
+
+  const editBtn = document.createElement("button");
+  editBtn.type = "button";
+  editBtn.className = "svg-diagram-quick-btn";
+  editBtn.textContent = "📝 데이터";
+  editBtn.title = "다이어그램 데이터 편집 창 열기";
+  editBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+  editBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openDiagramEditorModal(object);
+  });
+
+  const svgBtn = document.createElement("button");
+  svgBtn.type = "button";
+  svgBtn.className = "svg-diagram-quick-btn";
+  svgBtn.textContent = "SVG";
+  svgBtn.title = "SVG 파일로 다운로드";
+  svgBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+  svgBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const res = getSvgDiagramRenderResult(object);
+    const label = diagrams[object.diagramType]?.name || object.diagramType;
+    window.PptSvgDiagramEngine?.exportSvgFile?.(res.svg, `local-ppt-${label}`);
+  });
+
+  const pngBtn = document.createElement("button");
+  pngBtn.type = "button";
+  pngBtn.className = "svg-diagram-quick-btn";
+  pngBtn.textContent = "PNG";
+  pngBtn.title = "고해상도 PNG 이미지로 다운로드";
+  pngBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+  pngBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const res = getSvgDiagramRenderResult(object);
+    const label = diagrams[object.diagramType]?.name || object.diagramType;
+    exportSvgPngSafely(window.PptSvgDiagramEngine, res.svg, `local-ppt-${label}`);
+  });
+
+  quickbar.append(editBtn, svgBtn, pngBtn);
+  wrapper.append(viewport, quickbar);
+
+  wrapper.addEventListener("dblclick", (event) => {
+    if (document.fullscreenElement || isPresentMode || isAnimMode) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openDiagramEditorModal(object);
+  });
+
+  return wrapper;
+}
+
+function updateActiveSvgDiagramViewport(object) {
+  if (!object || !stage) return;
+  const el = stage.querySelector(`[data-object-id="${object.id}"] .svg-diagram-viewport`);
+  if (!el) {
+    renderStage();
+    return;
+  }
+  const rendered = getSvgDiagramRenderResult(object);
+  el.innerHTML = rendered.svg;
+}
+
 function getDiagramDefaultCount(variant) {
   return {
     process: 4,
@@ -3326,7 +4082,14 @@ function getDiagramDefaultCount(variant) {
     target: 4,
     connectedCircles: 5,
     quadrant: 4,
-    vs: 2
+    vs: 2,
+    flowchart: 6,
+    mindmapSvg: 5,
+    swimlane: 5,
+    gantt: 6,
+    fishbone: 5,
+    treemap: 6,
+    sankey: 7
   }[variant] || 4;
 }
 
@@ -3346,10 +4109,10 @@ function getDiagramMaximumCount(variant) {
 
 function getSelectedActionObject(page) {
   if (state.selectedIds.size > 0) {
-    const selectedTableOrChart = page.objects.find(
-      (object) => state.selectedIds.has(object.id) && (object.type === "table" || object.type === "chart")
+    const selectedSpecial = page.objects.find(
+      (object) => state.selectedIds.has(object.id) && (object.type === "table" || object.type === "chart" || object.type === "svg-diagram" || object.type === "report-chart")
     );
-    if (selectedTableOrChart) return selectedTableOrChart;
+    if (selectedSpecial) return selectedSpecial;
 
     const selected = page.objects.find((object) => state.selectedIds.has(object.id));
     if (selected) {
@@ -3359,7 +4122,11 @@ function getSelectedActionObject(page) {
     }
   }
   if (page.template === "object" && page.objectCategory === "chart") {
-    return page.objects.find((object) => object.type === "chart") || null;
+    return page.objects.find((object) => object.type === "report-chart" || object.type === "chart") || null;
+  }
+  if (page.template === "object" && page.objectCategory === "diagram" && SVG_DIAGRAM_VARIANTS.has(page.variant)) {
+    const svgDiag = page.objects.find((object) => object.type === "svg-diagram");
+    if (svgDiag) return svgDiag;
   }
   if (page.template === "object" && page.objectCategory === "layout" && TABLE_LAYOUT_VARIANTS.has(page.variant)) {
     return page.objects.find((object) => object.type === "table") || null;
@@ -3399,6 +4166,18 @@ function applyAddTableRow(table) {
   return true;
 }
 
+// 삭제된 행·열의 리치 텍스트/사용자 편집 표시를 정리해, 다시 추가했을 때 옛 서식이 살아나지 않게 한다.
+function pruneTableCellMaps(table, shouldRemove) {
+  ["cellHtml", "userEditedCells"].forEach((mapKey) => {
+    const map = table[mapKey];
+    if (!map || typeof map !== "object") return;
+    Object.keys(map).forEach((key) => {
+      const [r, c] = key.split(",").map(Number);
+      if (shouldRemove(r, c)) delete map[key];
+    });
+  });
+}
+
 function applyRemoveTableRow(table) {
   if (!canRemoveTableRow(table)) return false;
   table.cells.pop();
@@ -3412,6 +4191,7 @@ function applyRemoveTableRow(table) {
       if (r >= newRowCount) delete table.cellStyles[key];
     });
   }
+  pruneTableCellMaps(table, (r) => r >= newRowCount);
   if (Array.isArray(table.mergedCells)) {
     table.mergedCells = table.mergedCells
       .filter((m) => m && m.r < newRowCount)
@@ -3463,6 +4243,7 @@ function applyRemoveTableColumn(table) {
       if (c >= newColCount) delete table.cellStyles[key];
     });
   }
+  pruneTableCellMaps(table, (r, c) => c >= newColCount);
   if (Array.isArray(table.mergedCells)) {
     table.mergedCells = table.mergedCells
       .filter((m) => m && m.c < newColCount)
@@ -3915,11 +4696,20 @@ function moveTableCellSelectionByTab(table, delta = 1) {
   return true;
 }
 
+// SVG 다이어그램/리포트 차트 페이지는 항목을 데이터 창에서 편집한다. "+ 항목 추가"로 템플릿을 다시 만들면
+// 샘플이 든 새 객체와 기존 객체가 겹칠 수 있어 막는다.
+function pageHasSvgDataObject(page) {
+  if (!page || page.template !== "object" || !Array.isArray(page.objects)) return false;
+  return page.objects.some((object) => object.type === "svg-diagram" || object.type === "report-chart");
+}
+
 function canAddItem(page, selected) {
   if (selected?.type === "table") {
     return tableManagementAxis === "column" ? canAddTableColumn(selected) : canAddTableRow(selected);
   }
   if (selected?.type === "chart") return getChartData(selected).length < CHART_MAX_ITEMS;
+  if (selected?.type === "svg-diagram" || selected?.type === "report-chart") return false;
+  if (pageHasSvgDataObject(page)) return false;
   if (page.type === "cover") return getItemCount(page) < MAX_ITEMS;
   if (!selected && page.template !== "object" && page.template !== "bullet" && page.template !== "mindmap") return false;
   if ((page.template === "object" || page.objectCategory) && page.objectCategory === "layout" && getItemCount(page) >= getLayoutMaximumCount(page.variant)) return false;
@@ -3937,6 +4727,7 @@ function canRemoveItem(page, selected) {
     return tableManagementAxis === "column" ? canRemoveTableColumn(selected) : canRemoveTableRow(selected);
   }
   if (selected?.type === "chart") return getChartData(selected).length > CHART_MIN_ITEMS;
+  if (selected?.type === "svg-diagram" || selected?.type === "report-chart") return false;
   if (state.selectedIds.size > 0) return true;
   if (!selected) return false;
   if (page.type === "cover") return true;
@@ -4177,6 +4968,9 @@ function removeItem() {
       });
     }
     page.objects = page.objects.filter((object) => !deletedIds.has(object.id));
+    // 삭제 후 남은 노드 배치와 마인드맵 스냅샷을 갱신한다(deleteSelectedObjects와 동일).
+    layoutMindmapTree(page);
+    saveMindmapSnapshotIfActive(page);
     state.selectedIds.clear();
   } else {
     const selectedObjects = page.objects.filter((object) => targetIds.has(object.id));
@@ -4378,7 +5172,116 @@ function renderControls() {
   const selected = getSelectedActionObject(page);
   const selectedTable = selected?.type === "table" ? selected : null;
   const selectedChart = selected?.type === "chart" ? selected : null;
+  const activeSvgDiagram = getActiveSvgDiagram(page);
+  const activeReportChart = getActiveReportChart(page);
+  const legacyDualChart = isLegacyDualChartPage(page);
+  const legacyQuadrant = isLegacyQuadrantPage(page);
   const isChart = page.objectCategory === "chart";
+
+  const chartStudioControls = $("#chartStudioControls");
+  if (chartStudioControls) {
+    const showChartStudio = Boolean(activeReportChart || legacyDualChart);
+    chartStudioControls.hidden = !showChartStudio;
+    if (showChartStudio) {
+      const badgeEl = $("#chartStudioTypeBadge");
+      const modeRow = $("#chartLegacyModeRow");
+      const modeBtn = $("#toggleChartModeBtn");
+      const svgFields = $("#chartStudioSvgFields");
+      const curType = activeReportChart?.chartType || page.variant;
+      const isDual = DUAL_MODE_CHART_VARIANTS.has(curType);
+      if (modeRow && modeBtn) {
+        modeRow.hidden = !isDual;
+        modeBtn.textContent = legacyDualChart ? "✨ 보고용 분석 모드로 전환" : "↩ 간편 수치 모드로 전환";
+      }
+      if (svgFields) svgFields.hidden = !activeReportChart;
+      if (badgeEl) {
+        badgeEl.textContent = activeReportChart
+          ? (charts[curType]?.name || curType)
+          : `${charts[curType]?.name || curType} (간편)`;
+      }
+      if (activeReportChart) {
+        const cfg = activeReportChart.chartConfig || { fontSize: 13, colorTheme: "theme", customColor: "#2563eb" };
+        const qSel = $("#chartQuickTypeSelect");
+        if (qSel && document.activeElement !== qSel) qSel.value = curType;
+        const dataInput = $("#chartDataInput");
+        if (dataInput && document.activeElement !== dataInput) dataInput.value = activeReportChart.rawText || "";
+        const hintEl = $("#chartSyntaxHint");
+        if (hintEl) hintEl.textContent = window.PptReportChartSamples?.getSyntaxHint?.(curType) || "";
+        const fsRange = $("#chartFontSizeRange");
+        const fsInput = $("#chartFontSizeInput");
+        const fsVal = String(clamp(10, Number(cfg.fontSize) || 13, 22));
+        if (fsRange && document.activeElement !== fsRange) fsRange.value = fsVal;
+        if (fsInput && document.activeElement !== fsInput) fsInput.value = fsVal;
+        const themeKey = cfg.colorTheme || "theme";
+        document.querySelectorAll(".chart-theme-swatch").forEach((btn) => {
+          btn.classList.toggle("is-active", btn.dataset.chartTheme === themeKey);
+        });
+        const customInput = $("#chartCustomColorInput");
+        if (customInput && document.activeElement !== customInput) {
+          customInput.value = normalizeColor(cfg.customColor || "#2563eb");
+        }
+      }
+    }
+  }
+
+  const diagramStudioControls = $("#diagramStudioControls");
+  if (diagramStudioControls) {
+    const showStudio = Boolean(activeSvgDiagram || legacyQuadrant);
+    diagramStudioControls.hidden = !showStudio;
+    if (showStudio) {
+      const badgeEl = $("#diagramStudioTypeBadge");
+      const modeRow = $("#diagramQuadrantModeRow");
+      const modeBtn = $("#toggleQuadrantModeBtn");
+      const svgFields = $("#diagramStudioSvgFields");
+      const isQuadrantSlide = Boolean(
+        (page.objectCategory === "diagram" && page.variant === "quadrant") ||
+        activeSvgDiagram?.diagramType === "quadrant"
+      );
+
+      if (modeRow && modeBtn) {
+        modeRow.hidden = !isQuadrantSlide;
+        modeBtn.textContent = legacyQuadrant
+          ? "✨ 2×2 매트릭스 (SVG) 모드로 전환"
+          : "↩ 기존 4분할 카드 모드로 전환";
+      }
+
+      if (svgFields) {
+        svgFields.hidden = !activeSvgDiagram;
+      }
+
+      if (badgeEl) {
+        badgeEl.textContent = activeSvgDiagram
+          ? (diagrams[activeSvgDiagram.diagramType]?.name || activeSvgDiagram.diagramType)
+          : "4분할 카드 (기존)";
+      }
+
+      if (activeSvgDiagram) {
+        const cfg = activeSvgDiagram.diagramConfig || { fontSize: 13, colorTheme: "theme", customColor: "#2563eb" };
+        const dataInput = $("#diagramDataInput");
+        if (dataInput && document.activeElement !== dataInput) {
+          dataInput.value = activeSvgDiagram.rawText || "";
+        }
+        const hintEl = $("#diagramSyntaxHint");
+        if (hintEl) {
+          hintEl.textContent = window.PptSvgDiagramSamples?.getSyntaxHint?.(activeSvgDiagram.diagramType) || "";
+        }
+        const fsRange = $("#diagramFontSizeRange");
+        const fsInput = $("#diagramFontSizeInput");
+        const fsVal = String(clamp(10, Number(cfg.fontSize) || 13, 22));
+        if (fsRange && document.activeElement !== fsRange) fsRange.value = fsVal;
+        if (fsInput && document.activeElement !== fsInput) fsInput.value = fsVal;
+
+        const themeKey = cfg.colorTheme || "theme";
+        document.querySelectorAll(".diagram-theme-swatch:not(.chart-theme-swatch)").forEach((btn) => {
+          btn.classList.toggle("is-active", btn.dataset.diagramTheme === themeKey);
+        });
+        const customInput = $("#diagramCustomColorInput");
+        if (customInput && document.activeElement !== customInput) {
+          customInput.value = normalizeColor(cfg.customColor || "#2563eb");
+        }
+      }
+    }
+  }
 
   const cardImgInsertBtn = $("#cardImageInsertButton");
   const cardImgRemoveBtn = $("#cardImageRemoveButton");
@@ -4487,7 +5390,11 @@ function renderControls() {
     addTableColBtn.disabled = !selectedTable || !canAddTableColumn(selectedTable);
     removeTableColBtn.disabled = !selectedTable || !canRemoveTableColumn(selectedTable);
   }
-  $("#itemHint").textContent = selectedTable
+  $("#itemHint").textContent = activeReportChart
+    ? "아래 '보고용 차트 데이터 & 스타일'에서 수치 메모·글자 크기·테마를 수정하고 SVG/PNG로 저장하세요."
+    : activeSvgDiagram
+    ? "아래 '다이어그램 데이터 & 스타일'에서 텍스트·글자 크기·단색 테마를 수정하고 SVG/PNG로 저장할 수 있습니다."
+    : selectedTable
     ? "테이블이 선택되었습니다. + 행, − 행, + 열, − 열 버튼으로 행과 열 개수를 조정할 수 있습니다."
     : selectedChart || isChart
       ? `데이터 ${itemCount}개 · 2~8개까지 추가·삭제하고 숫자를 수정할 수 있습니다.`
@@ -4641,10 +5548,15 @@ function createPageThumbnailElement(page) {
         miniObj.textContent = "▦";
         miniObj.style.fontSize = "8px";
         miniObj.style.color = "#2563eb";
-      } else if (obj.type === "chart") {
+      } else if (obj.type === "chart" || obj.type === "report-chart") {
         miniObj.style.backgroundColor = "#f8fafc";
         miniObj.style.border = "0.5px solid #2563eb";
         miniObj.textContent = "📊";
+        miniObj.style.fontSize = "8px";
+      } else if (obj.type === "svg-diagram") {
+        miniObj.style.backgroundColor = "#f8fafc";
+        miniObj.style.border = "0.5px solid #2563eb";
+        miniObj.textContent = "🔀";
         miniObj.style.fontSize = "8px";
       } else if (obj.type === "timer") {
         miniObj.style.backgroundColor = "#ffffff";
@@ -4763,7 +5675,9 @@ function renderPages() {
         } else {
           snapshot();
           state.pages.splice(index, 1);
-          state.currentPageIndex = Math.min(state.currentPageIndex, state.pages.length - 1);
+          // 현재 페이지보다 앞 페이지를 지우면 같은 슬라이드를 계속 보도록 인덱스를 당긴다.
+          if (index < state.currentPageIndex) state.currentPageIndex -= 1;
+          state.currentPageIndex = clamp(0, state.currentPageIndex, state.pages.length - 1);
           state.selectedPageIndices = new Set([state.currentPageIndex]);
           state.pageSelectionAnchor = state.currentPageIndex;
           state.selectedIds.clear();
@@ -5429,6 +6343,10 @@ function ensureTimerTicker() {
 
     if (stateChanged) {
       updateRunningTimerDisplays();
+    } else {
+      // 실행 중인 타이머가 없으면 1초 순회를 멈춘다(다시 시작하면 ensureTimerTicker가 재가동).
+      clearInterval(activeTimerInterval);
+      activeTimerInterval = null;
     }
   }, 1000);
 }
@@ -5520,9 +6438,17 @@ function resetTimerObject(object) {
   }
 }
 
+let timerBeepAudioContext = null;
 function playTimerFinishBeep() {
   try {
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) return;
+    // AudioContext는 브라우저당 동시 생성 수가 제한되므로 하나를 재사용한다.
+    if (!timerBeepAudioContext || timerBeepAudioContext.state === "closed") {
+      timerBeepAudioContext = new AudioCtor();
+    }
+    const audioCtx = timerBeepAudioContext;
+    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = "sine";
@@ -5895,8 +6821,8 @@ function createObjectElement(object) {
       shapeType === "not-equal" ? "#64748b" :
       "#3b82f6"
     );
-    const fillColor = (color === "transparent" || color === "none") ? "none" : color;
-    let strokeColor = object.borderColor || "#0f172a";
+    const fillColor = (color === "transparent" || color === "none") ? "none" : safeSvgColor(color, "#3b82f6");
+    let strokeColor = safeSvgColor(object.borderColor, "#0f172a");
     let strokeWidth = (object.borderWidth !== undefined && object.borderWidth !== null) ? Number(object.borderWidth) : 0;
 
     if (strokeWidth === 0 || object.borderStyle === "none") {
@@ -5984,7 +6910,29 @@ function createObjectElement(object) {
     }
     const wrapper = document.createElement("div");
     wrapper.className = "html-content-wrapper";
-    wrapper.innerHTML = object.htmlContent || "";
+    const htmlSafety = window.LpptHtmlSafety;
+    const hasActiveContent = Boolean(htmlSafety?.findActiveFragments?.(object.htmlContent || "").length);
+    const scriptsBlocked = hasActiveContent && !htmlScriptPolicy.allowed;
+    wrapper.innerHTML = scriptsBlocked
+      ? htmlSafety.neutralizeActiveHtml(object.htmlContent || "")
+      : (object.htmlContent || "");
+    if (scriptsBlocked) {
+      element.classList.add("is-script-blocked");
+      if (!isPresentMode) {
+        const blockedBadge = document.createElement("button");
+        blockedBadge.type = "button";
+        blockedBadge.className = "html-script-blocked-badge";
+        blockedBadge.textContent = "🔒 스크립트 차단됨";
+        blockedBadge.title = "클릭하면 스크립트 실행 여부를 다시 선택합니다.";
+        blockedBadge.addEventListener("pointerdown", (e) => e.stopPropagation());
+        blockedBadge.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          void reconsiderHtmlScriptTrust();
+        });
+        element.append(blockedBadge);
+      }
+    }
 
     // Allow ALL clicks, mousedown, and pointer events inside HTML content area to pass through natively to elements & document delegates
     wrapper.addEventListener("pointerdown", (e) => {
@@ -5999,11 +6947,17 @@ function createObjectElement(object) {
         const isInteractive = e.target.closest("button, a, input, select, textarea, label, [role='button'], summary, .interactive, [onclick]");
         if (isInteractive) return;
         e.stopPropagation();
+        if (scriptsBlocked) {
+          // 무력화된(이벤트 속성이 제거된) DOM을 저장하면 원본이 손상되므로 편집을 막는다.
+          showSaveToast("🔒 스크립트가 차단된 HTML 카드는 편집할 수 없습니다. 배지를 눌러 실행을 허용하세요.");
+          return;
+        }
         wrapper.contentEditable = "true";
         wrapper.focus();
       });
 
       wrapper.addEventListener("blur", () => {
+        if (wrapper.contentEditable !== "true") return;
         wrapper.contentEditable = "false";
         if (object.htmlContent !== wrapper.innerHTML) {
           snapshot();
@@ -6014,73 +6968,10 @@ function createObjectElement(object) {
 
     element.append(wrapper);
 
-    // Dynamic Script Execution Re-hydration for interactive HTML slides (with DOMContentLoaded polyfill & external script support)
-    setTimeout(() => {
-      const scripts = Array.from(wrapper.querySelectorAll("script"));
-      const loadScriptSequentially = (index) => {
-        if (index >= scripts.length) return;
-        const oldScript = scripts[index];
-        try {
-          const newScript = document.createElement("script");
-          Array.from(oldScript.attributes).forEach(attr => {
-            try { newScript.setAttribute(attr.name, attr.value); } catch(err){}
-          });
-
-          if (oldScript.src) {
-            newScript.onload = () => loadScriptSequentially(index + 1);
-            newScript.onerror = () => loadScriptSequentially(index + 1);
-            if (oldScript.parentNode) {
-              oldScript.parentNode.replaceChild(newScript, oldScript);
-            }
-          } else {
-            const code = oldScript.textContent;
-            if (code && code.trim()) {
-              const patchedCode = `
-                (function(wrapper) {
-                  const origAddEv = document.addEventListener;
-                  const origWinAddEv = window.addEventListener;
-                  
-                  document.addEventListener = function(type, listener, options) {
-                    if ((type === 'DOMContentLoaded' || type === 'load') && (document.readyState === 'complete' || document.readyState === 'interactive')) {
-                      try { listener.call(document, new Event(type)); } catch(e){ console.error(e); }
-                    } else {
-                      origAddEv.call(document, type, listener, options);
-                    }
-                  };
-                  
-                  window.addEventListener = function(type, listener, options) {
-                    if (type === 'load' && (document.readyState === 'complete' || document.readyState === 'interactive')) {
-                      try { listener.call(window, new Event(type)); } catch(e){ console.error(e); }
-                    } else {
-                      origWinAddEv.call(window, type, listener, options);
-                    }
-                  };
-                  
-                  try {
-                    ${code}
-                  } catch(err) {
-                    console.warn("HTML slide script notice:", err);
-                  }
-                  
-                  if (typeof window.onload === 'function' && (document.readyState === 'complete' || document.readyState === 'interactive')) {
-                    try { window.onload.call(window, new Event('load')); } catch(e){}
-                  }
-                })(document.querySelector('[data-object-id="${object.id}"] .html-content-wrapper'));
-              `;
-              newScript.textContent = patchedCode;
-            }
-            if (oldScript.parentNode) {
-              oldScript.parentNode.replaceChild(newScript, oldScript);
-            }
-            loadScriptSequentially(index + 1);
-          }
-        } catch (err) {
-          console.warn("HTML slide script re-hydration warning:", err);
-          loadScriptSequentially(index + 1);
-        }
-      };
-      loadScriptSequentially(0);
-    }, 15);
+    // 인터랙티브 HTML 카드 스크립트 재실행 (신뢰된 경우에만)
+    if (!scriptsBlocked) {
+      setTimeout(() => runHtmlCardScripts(wrapper, object), 15);
+    }
   } else if (object.type === "table") {
     const tableEl = createTableElement(object);
     element.append(tableEl);
@@ -6099,6 +6990,10 @@ function createObjectElement(object) {
     element.append(moveHandle);
   } else if (object.type === "chart") {
     element.append(createChartElement(object));
+  } else if (object.type === "svg-diagram") {
+    element.append(createSvgDiagramElement(object));
+  } else if (object.type === "report-chart") {
+    element.append(createReportChartElement(object));
   } else if (object.type === "timer") {
     element.append(createTimerElement(object));
     element.addEventListener("dblclick", (event) => {
@@ -6127,12 +7022,12 @@ function createObjectElement(object) {
     text.setAttribute("lang", "ko");
     text.setAttribute("spellcheck", "false");
     if (object.html) {
-      text.innerHTML = object.html;
+      text.innerHTML = sanitizeRichHtmlForRender(object.html);
       text.dataset.fitText = object.text || "";
       syncCanvasTextInlineScale(text);
     } else if (STRUCTURED_LAYOUT_ROLES.has(object.role)) {
-      const [value, heading, ...description] = object.text.split("\n");
-      text.dataset.fitText = object.text;
+      const [value, heading, ...description] = String(object.text ?? "").split("\n");
+      text.dataset.fitText = object.text || "";
       if (value !== undefined && value !== "") {
         const valueElement = document.createElement("strong");
         valueElement.className = "structured-card-value";
@@ -6153,8 +7048,8 @@ function createObjectElement(object) {
         text.append(descriptionElement);
       }
     } else if (["timeline-node", "side-accent-card", "card"].includes(object.role)) {
-      const [title, ...description] = object.text.split("\n");
-      text.dataset.fitText = object.text;
+      const [title, ...description] = String(object.text ?? "").split("\n");
+      text.dataset.fitText = object.text || "";
       if (title !== undefined && title !== "") {
         const titleElement = document.createElement("strong");
         titleElement.className = object.role === "timeline-node" ? "timeline-title" : object.role === "card" ? "card-title" : "side-accent-title";
@@ -6742,6 +7637,7 @@ function appendTableResizeHandles(object, element, table) {
       const handleUp = () => {
         window.removeEventListener("pointermove", handleMove);
         window.removeEventListener("pointerup", handleUp);
+        window.removeEventListener("pointercancel", handleUp);
         resizer.classList.remove("is-dragging");
         element.classList.remove("is-resizing-table-grid");
         if (dragged) {
@@ -6753,6 +7649,7 @@ function appendTableResizeHandles(object, element, table) {
 
       window.addEventListener("pointermove", handleMove);
       window.addEventListener("pointerup", handleUp);
+      window.addEventListener("pointercancel", handleUp);
     });
 
     colResizers.push(resizer);
@@ -6820,6 +7717,7 @@ function appendTableResizeHandles(object, element, table) {
     const handleUp = () => {
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
       rightEdgeResizer.classList.remove("is-dragging");
       element.classList.remove("is-resizing-table-grid");
       if (dragged) {
@@ -6831,6 +7729,7 @@ function appendTableResizeHandles(object, element, table) {
 
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
   });
   overlay.append(rightEdgeResizer);
 
@@ -6904,6 +7803,7 @@ function appendTableResizeHandles(object, element, table) {
       const handleUp = () => {
         window.removeEventListener("pointermove", handleMove);
         window.removeEventListener("pointerup", handleUp);
+        window.removeEventListener("pointercancel", handleUp);
         resizer.classList.remove("is-dragging");
         element.classList.remove("is-resizing-table-grid");
         if (dragged) {
@@ -6915,6 +7815,7 @@ function appendTableResizeHandles(object, element, table) {
 
       window.addEventListener("pointermove", handleMove);
       window.addEventListener("pointerup", handleUp);
+      window.addEventListener("pointercancel", handleUp);
     });
 
     rowResizers.push(resizer);
@@ -6981,6 +7882,7 @@ function appendTableResizeHandles(object, element, table) {
     const handleUp = () => {
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
       bottomEdgeResizer.classList.remove("is-dragging");
       element.classList.remove("is-resizing-table-grid");
       if (dragged) {
@@ -6992,6 +7894,7 @@ function appendTableResizeHandles(object, element, table) {
 
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
   });
   overlay.append(bottomEdgeResizer);
 
@@ -7029,7 +7932,7 @@ function createTableElement(object) {
       const cellKey = `${rowIndex},${columnIndex}`;
       const isEditedCell = Boolean(object.userEditedCells?.[cellKey]);
       if (object.cellHtml?.[cellKey] && value) {
-        cell.innerHTML = object.cellHtml[cellKey];
+        cell.innerHTML = sanitizeRichHtmlForRender(object.cellHtml[cellKey]);
         syncCanvasTextInlineScale(cell);
       } else {
         cell.textContent = value;
@@ -7247,6 +8150,7 @@ function createTableElement(object) {
         const handlePointerUp = () => {
           window.removeEventListener("pointermove", handlePointerMove);
           window.removeEventListener("pointerup", handlePointerUp);
+          window.removeEventListener("pointercancel", handlePointerUp);
           renderControls();
           const currentWrapper = stage?.querySelector(`[data-object-id="${object.id}"]`);
           if (currentWrapper) showTextToolbar(object, currentWrapper);
@@ -7258,6 +8162,7 @@ function createTableElement(object) {
 
         window.addEventListener("pointermove", handlePointerMove);
         window.addEventListener("pointerup", handlePointerUp);
+        window.addEventListener("pointercancel", handlePointerUp);
       });
 
       cell.addEventListener("click", (event) => {
@@ -8560,6 +9465,11 @@ function updateActiveTextStyle(property, value) {
       }
       if (property === "bgColor") target.isCustomBgColor = true;
       if (property === "textAlign") target.isCustomTextAlign = true;
+      // 레이아웃 전환/항목 수 변경 시 사용자 지정 서식을 보존하기 위한 플래그
+      if (property === "borderColor") target.isCustomBorderColor = true;
+      if (property === "borderWidth") target.isCustomBorderWidth = true;
+      if (property === "borderStyle") target.isCustomBorderStyle = true;
+      if (property === "fontSize") target.isCustomFontSize = true;
     }
   });
   renderStage();
@@ -8801,6 +9711,7 @@ function beginDrag(event, object) {
   const end = () => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", end);
+    window.removeEventListener("pointercancel", end);
     if (dragStarted) {
       state.guides = [];
       renderStage();
@@ -8827,6 +9738,7 @@ function beginDrag(event, object) {
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", end);
+  window.addEventListener("pointercancel", end);
 }
 
 function updateSelectionClasses() {
@@ -8883,11 +9795,13 @@ function beginResize(event, object) {
   const end = () => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", end);
+    window.removeEventListener("pointercancel", end);
     state.guides = [];
     renderStage();
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", end);
+  window.addEventListener("pointercancel", end);
 }
 
 function beginRotate(event, object, element) {
@@ -9415,20 +10329,8 @@ function populateVariantSelects() {
     </button>
   `).join("");
 
-  chartGrid.innerHTML = [
-    ...["table", "tableStats"].map((key) => `
-      <button class="layout-variant-button" type="button" data-layout-variant="${key}" aria-pressed="false" aria-label="${layouts[key].name}">
-        ${getLayoutThumbnailMarkup(key)}
-        <span class="layout-variant-name">${layouts[key].name}</span>
-      </button>
-    `),
-    ...Object.entries(charts).map(([value, item]) => `
-      <button class="layout-variant-button" type="button" data-chart-variant="${value}" aria-pressed="false" aria-label="${item.name}">
-        ${getChartThumbnailMarkup(value)}
-        <span class="layout-variant-name">${item.name}</span>
-      </button>
-    `)
-  ].join("");
+  renderChartCategoryGrid();
+  populateChartQuickSelect();
 
   const imageGrid = $("#catGrid_image");
   if (imageGrid) {
@@ -9487,21 +10389,109 @@ function getDiagramThumbnailMarkup(variant) {
     venn: `<span class="diagram-thumbnail venn-thumb">${node.repeat(3)}</span>`,
     target: `<span class="diagram-thumbnail target-thumb">${node.repeat(4)}</span>`,
     connectedCircles: `<span class="diagram-thumbnail connected-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><line x1="50" y1="28" x2="23" y2="15" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round"/><line x1="50" y1="28" x2="77" y2="15" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round"/><line x1="50" y1="28" x2="23" y2="41" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round"/><line x1="50" y1="28" x2="77" y2="41" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round"/><circle cx="50" cy="28" r="11" fill="#2563eb" stroke="#dbeafe" stroke-width="2"/><circle cx="50" cy="28" r="4.5" fill="#ffffff"/><circle cx="23" cy="15" r="8" fill="#ffffff" stroke="#2563eb" stroke-width="2.5"/><circle cx="77" cy="15" r="8" fill="#ffffff" stroke="#2563eb" stroke-width="2.5"/><circle cx="23" cy="41" r="8" fill="#ffffff" stroke="#2563eb" stroke-width="2.5"/><circle cx="77" cy="41" r="8" fill="#ffffff" stroke="#2563eb" stroke-width="2.5"/></svg></span>`,
-    quadrant: `<span class="diagram-thumbnail quadrant-thumb">${node.repeat(4)}</span>`,
-    vs: `<span class="diagram-thumbnail vs-thumb">${node}<b>VS</b>${node}</span>`
+    quadrant: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="14" y="6" width="36" height="22" fill="#dbeafe"/><rect x="50" y="6" width="36" height="22" fill="#93c5fd"/><rect x="14" y="28" width="36" height="22" fill="#f8fafc"/><rect x="50" y="28" width="36" height="22" fill="#eff6ff"/><line x1="14" y1="28" x2="88" y2="28" stroke="#1e3a8a" stroke-width="1.8"/><line x1="50" y1="50" x2="50" y2="4" stroke="#1e3a8a" stroke-width="1.8"/><circle cx="72" cy="14" r="3" fill="#1e3a8a"/><circle cx="30" cy="17" r="3" fill="#2563eb"/><circle cx="68" cy="39" r="3" fill="#60a5fa"/><circle cx="28" cy="41" r="3" fill="#93c5fd"/></svg></span>`,
+    vs: `<span class="diagram-thumbnail vs-thumb">${node}<b>VS</b>${node}</span>`,
+    flowchart: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><line x1="22" y1="28" x2="36" y2="28" stroke="#1e3a8a" stroke-width="1.8"/><line x1="58" y1="28" x2="76" y2="16" stroke="#2563eb" stroke-width="1.6"/><line x1="58" y1="28" x2="76" y2="40" stroke="#64748b" stroke-width="1.6" stroke-dasharray="3 2"/><rect x="4" y="21" width="18" height="14" rx="7" fill="#1d4ed8"/><polygon points="47,14 61,28 47,42 33,28" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.8"/><rect x="74" y="9" width="22" height="13" rx="3" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/><rect x="74" y="34" width="22" height="13" rx="6.5" fill="#1e293b"/></svg></span>`,
+    mindmapSvg: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><path d="M50 28 C36 28 32 14 20 14 M50 28 C36 28 32 42 20 42 M50 28 C64 28 68 14 80 14 M50 28 C64 28 68 42 80 42" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round"/><rect x="37" y="21" width="26" height="14" rx="5" fill="#1e3a8a"/><rect x="6" y="9" width="18" height="10" rx="3" fill="#3b82f6"/><rect x="6" y="37" width="18" height="10" rx="3" fill="#60a5fa"/><rect x="76" y="9" width="18" height="10" rx="3" fill="#3b82f6"/><rect x="76" y="37" width="18" height="10" rx="3" fill="#60a5fa"/></svg></span>`,
+    swimlane: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="4" y="6" width="92" height="14" fill="#eff6ff" stroke="#cbd5e1"/><rect x="4" y="20" width="92" height="15" fill="#ffffff" stroke="#cbd5e1"/><rect x="4" y="35" width="92" height="15" fill="#eff6ff" stroke="#cbd5e1"/><rect x="4" y="6" width="18" height="44" fill="#1e3a8a"/><path d="M40 13 L50 27 L70 27 L78 42" fill="none" stroke="#1e3a8a" stroke-width="1.6"/><rect x="26" y="9" width="16" height="8" rx="2" fill="#2563eb"/><rect x="48" y="23" width="22" height="8" rx="2" fill="#3b82f6"/><rect x="72" y="38" width="19" height="8" rx="2" fill="#1d4ed8"/></svg></span>`,
+    gantt: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="4" y="6" width="92" height="44" rx="3" fill="#f8fafc" stroke="#cbd5e1"/><line x1="26" y1="6" x2="26" y2="50" stroke="#cbd5e1"/><line x1="49" y1="6" x2="49" y2="50" stroke="#e2e8f0"/><line x1="72" y1="6" x2="72" y2="50" stroke="#e2e8f0"/><rect x="30" y="13" width="24" height="6" rx="3" fill="#1d4ed8"/><rect x="42" y="25" width="32" height="6" rx="3" fill="#3b82f6"/><rect x="60" y="37" width="28" height="6" rx="3" fill="#60a5fa"/><line x1="56" y1="4" x2="56" y2="52" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="3 2"/></svg></span>`,
+    fishbone: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><line x1="8" y1="28" x2="76" y2="28" stroke="#1e3a8a" stroke-width="2.4"/><line x1="22" y1="10" x2="34" y2="28" stroke="#2563eb" stroke-width="1.8"/><line x1="44" y1="10" x2="56" y2="28" stroke="#2563eb" stroke-width="1.8"/><line x1="26" y1="46" x2="38" y2="28" stroke="#2563eb" stroke-width="1.8"/><line x1="50" y1="46" x2="62" y2="28" stroke="#2563eb" stroke-width="1.8"/><line x1="16" y1="18" x2="27" y2="18" stroke="#60a5fa" stroke-width="1.4"/><line x1="40" y1="38" x2="55" y2="38" stroke="#60a5fa" stroke-width="1.4"/><rect x="74" y="18" width="22" height="20" rx="5" fill="#1e3a8a"/></svg></span>`,
+    treemap: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="4" y="4" width="52" height="48" rx="3" fill="#1e3a8a"/><rect x="58" y="4" width="38" height="26" rx="3" fill="#2563eb"/><rect x="58" y="32" width="22" height="20" rx="3" fill="#60a5fa"/><rect x="82" y="32" width="14" height="20" rx="3" fill="#bfdbfe"/></svg></span>`,
+    sankey: `<span class="diagram-thumbnail svg-diagram-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><path d="M14 8 C42 8 42 16 86 10 L86 24 C42 28 42 22 14 22 Z" fill="#2563eb" opacity="0.45"/><path d="M14 24 C44 24 46 28 86 26 L86 38 C46 40 44 36 14 36 Z" fill="#3b82f6" opacity="0.45"/><path d="M14 38 C44 38 46 42 86 40 L86 48 C46 50 44 48 14 48 Z" fill="#60a5fa" opacity="0.55"/><rect x="6" y="8" width="8" height="40" rx="2" fill="#1e3a8a"/><rect x="86" y="10" width="8" height="14" rx="2" fill="#1d4ed8"/><rect x="86" y="26" width="8" height="12" rx="2" fill="#2563eb"/><rect x="86" y="40" width="8" height="8" rx="2" fill="#60a5fa"/></svg></span>`
   };
   return previews[variant] || `<span class="diagram-thumbnail">${node}</span>`;
 }
 
+function renderChartCategoryGrid() {
+  const chartGrid = $("#catGrid_chart");
+  if (!chartGrid) return;
+  document.querySelectorAll("[data-chart-tab]").forEach((btn) => {
+    const active = btn.dataset.chartTab === activeChartTab;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+
+  if (activeChartTab === "basic") {
+    chartGrid.innerHTML = [
+      ...["table", "tableStats"].map((key) => `
+        <button class="layout-variant-button" type="button" data-layout-variant="${key}" aria-pressed="false" aria-label="${layouts[key].name}">
+          ${getLayoutThumbnailMarkup(key)}
+          <span class="layout-variant-name">${layouts[key].name}</span>
+        </button>
+      `),
+      ...Object.entries(charts)
+        .filter(([, item]) => item.group === "basic")
+        .map(([value, item]) => `
+          <button class="layout-variant-button" type="button" data-chart-variant="${value}" aria-pressed="false" aria-label="${item.name}">
+            ${getChartThumbnailMarkup(value)}
+            <span class="layout-variant-name">${item.name}</span>
+          </button>
+        `)
+    ].join("");
+    return;
+  }
+
+  chartGrid.innerHTML = Object.entries(charts)
+    .filter(([, item]) => item.group === activeChartTab)
+    .map(([value, item]) => `
+      <button class="layout-variant-button" type="button" data-chart-variant="${value}" aria-pressed="false" aria-label="${item.name}">
+        ${getChartThumbnailMarkup(value)}
+        <span class="layout-variant-name">${item.name}</span>
+      </button>
+    `).join("");
+}
+
+function populateChartQuickSelect() {
+  const sel = $("#chartQuickTypeSelect");
+  if (!sel) return;
+  const groups = [
+    ["progress", "🎯 얼마나 했어 (목표·진행)"],
+    ["trend", "📈 언제부터·누가 (추이·비교)"],
+    ["breakdown", "🧩 안을 쪼개 보면 (비중·원인)"]
+  ];
+  sel.innerHTML = groups.map(([gid, gLabel]) => {
+    const opts = Object.entries(charts)
+      .filter(([k, item]) => item.group === gid && REPORT_CHART_VARIANTS.has(k))
+      .map(([k, item]) => `<option value="${k}">${item.name}</option>`)
+      .join("");
+    return `<optgroup label="${gLabel}">${opts}</optgroup>`;
+  }).join("");
+}
+
 function getChartThumbnailMarkup(variant) {
   const bars = '<i></i><i></i><i></i><i></i><i></i>';
+  const s = (inner) => `<span class="chart-thumbnail chart-svg-thumb"><svg viewBox="0 0 100 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${inner}</svg></span>`;
   const previews = {
     column: `<span class="chart-thumbnail chart-thumb-column">${bars}</span>`,
     bar: `<span class="chart-thumbnail chart-thumb-bar">${bars}</span>`,
-    donut: '<span class="chart-thumbnail chart-thumb-donut"><i></i></span>',
     pie: '<span class="chart-thumbnail chart-thumb-pie"><i></i></span>',
-    area: '<span class="chart-thumbnail chart-thumb-area"><svg viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden="true"><polygon points="5,43 5,35 27,25 48,30 70,11 95,18 95,43"></polygon><polyline points="5,35 27,25 48,30 70,11 95,18"></polyline></svg></span>',
-    line: '<span class="chart-thumbnail chart-thumb-line"><svg viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden="true"><polyline points="5,39 27,25 48,30 70,11 95,18"></polyline></svg></span>'
+    // 1. progress (8)
+    semiGauge: s(`<path d="M16 46 A34 34 0 0 1 36 16" fill="none" stroke="#fee2e2" stroke-width="9"/><path d="M36 16 A34 34 0 0 1 64 16" fill="none" stroke="#fef3c7" stroke-width="9"/><path d="M64 16 A34 34 0 0 1 84 46" fill="none" stroke="#bfdbfe" stroke-width="9"/><line x1="50" y1="46" x2="72" y2="22" stroke="#0f172a" stroke-width="3" stroke-linecap="round"/><circle cx="50" cy="46" r="4" fill="#0f172a"/>`),
+    bulletChart: s(`<rect x="12" y="13" width="76" height="10" fill="#e2e8f0"/><rect x="12" y="15.5" width="56" height="5" fill="#2563eb"/><line x1="62" y1="10" x2="62" y2="26" stroke="#0f172a" stroke-width="2"/><polygon points="50,24 53,29 47,29" fill="#dc2626"/><rect x="12" y="34" width="76" height="10" fill="#e2e8f0"/><rect x="12" y="36.5" width="42" height="5" fill="#1e3a8a"/><line x1="54" y1="31" x2="54" y2="47" stroke="#0f172a" stroke-width="2"/>`),
+    concentricRings: s(`<circle cx="50" cy="28" r="22" fill="none" stroke="#e2e8f0" stroke-width="5"/><path d="M50 6 A22 22 0 1 1 30 37" fill="none" stroke="#1e3a8a" stroke-width="5" stroke-linecap="round"/><circle cx="50" cy="28" r="14" fill="none" stroke="#e2e8f0" stroke-width="5"/><path d="M50 14 A14 14 0 1 1 39 36" fill="none" stroke="#3b82f6" stroke-width="5" stroke-linecap="round"/>`),
+    stepChart: s(`<rect x="10" y="36" width="20" height="14" fill="#60a5fa"/><rect x="30" y="26" width="20" height="24" fill="#3b82f6"/><rect x="50" y="18" width="20" height="32" fill="#2563eb"/><rect x="70" y="12" width="20" height="38" fill="#1e3a8a"/><path d="M10 38 H30 V29 H50 V21 H70 V14 H90" fill="none" stroke="#0f172a" stroke-width="2" stroke-dasharray="3 2"/>`),
+    milestoneBar: s(`<rect x="10" y="25" width="80" height="10" rx="5" fill="#e2e8f0"/><rect x="10" y="25" width="60" height="10" rx="5" fill="#2563eb"/><line x1="30" y1="12" x2="30" y2="30" stroke="#1e3a8a" stroke-width="2"/><polygon points="30,11 38,14 30,17" fill="#1e3a8a"/><line x1="56" y1="30" x2="56" y2="46" stroke="#1e3a8a" stroke-width="2"/><polygon points="56,40 64,43 56,46" fill="#1e3a8a"/>`),
+    batteryChart: s(`<rect x="17" y="10" width="8" height="3" rx="1" fill="#475569"/><rect x="12" y="13" width="18" height="34" rx="3" fill="#f8fafc" stroke="#334155" stroke-width="2"/><rect x="15" y="18" width="12" height="26" rx="1.5" fill="#059669"/><rect x="46" y="10" width="8" height="3" rx="1" fill="#475569"/><rect x="41" y="13" width="18" height="34" rx="3" fill="#f8fafc" stroke="#334155" stroke-width="2"/><rect x="44" y="26" width="12" height="18" rx="1.5" fill="#2563eb"/><rect x="75" y="10" width="8" height="3" rx="1" fill="#475569"/><rect x="70" y="13" width="18" height="34" rx="3" fill="#f8fafc" stroke="#334155" stroke-width="2"/><rect x="73" y="34" width="12" height="10" rx="1.5" fill="#d97706"/>`),
+    waffleChart: s(`<g>${Array.from({ length: 25 }, (_, i) => { const r = 4 - Math.floor(i / 5); const c = i % 5; const fill = i < 16 ? "#2563eb" : i < 20 ? "#93c5fd" : "#e2e8f0"; return `<rect x="${28 + c * 9}" y="${6 + r * 9}" width="7.5" height="7.5" rx="1.5" fill="${fill}"/>`; }).join("")}</g>`),
+    thermometerChart: s(`<rect x="44" y="8" width="12" height="30" rx="6" fill="#e2e8f0" stroke="#334155" stroke-width="2"/><circle cx="50" cy="42" r="9" fill="#2563eb" stroke="#334155" stroke-width="2"/><rect x="47" y="18" width="6" height="20" rx="3" fill="#2563eb"/><line x1="60" y1="10" x2="72" y2="10" stroke="#0f172a" stroke-width="2"/>`),
+    // 2. trend (8)
+    line: s(`<rect x="52" y="8" width="40" height="40" fill="#dbeafe" opacity="0.7"/><polyline points="10,40 30,36 52,32" fill="none" stroke="#94a3b8" stroke-width="2.5"/><polyline points="52,32 72,18 90,10" fill="none" stroke="#2563eb" stroke-width="3"/><circle cx="52" cy="32" r="3" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>`),
+    area: s(`<polygon points="10,46 10,36 34,29 56,22 90,12 90,46" fill="#93c5fd" opacity="0.65"/><polyline points="10,36 34,29 56,22 90,12" fill="none" stroke="#2563eb" stroke-width="2.6"/><line x1="10" y1="24" x2="90" y2="24" stroke="#0f172a" stroke-width="1.6" stroke-dasharray="4 2"/><line x1="56" y1="8" x2="56" y2="46" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3 2"/>`),
+    divergingBar: s(`<line x1="8" y1="28" x2="92" y2="28" stroke="#0f172a" stroke-width="1.8"/><rect x="14" y="12" width="12" height="16" rx="2" fill="#2563eb"/><rect x="34" y="28" width="12" height="13" rx="2" fill="#dc2626"/><rect x="54" y="8" width="12" height="20" rx="2" fill="#1e3a8a"/><rect x="74" y="28" width="12" height="18" rx="2" fill="#dc2626"/>`),
+    groupedBar: s(`<rect x="12" y="24" width="10" height="24" rx="1.5" fill="#94a3b8"/><rect x="24" y="14" width="10" height="34" rx="1.5" fill="#2563eb"/><rect x="44" y="20" width="10" height="28" rx="1.5" fill="#94a3b8"/><rect x="56" y="10" width="10" height="38" rx="1.5" fill="#2563eb"/><rect x="76" y="28" width="10" height="20" rx="1.5" fill="#94a3b8"/><rect x="88" y="18" width="10" height="30" rx="1.5" fill="#2563eb"/>`),
+    slopeChart: s(`<line x1="24" y1="8" x2="24" y2="48" stroke="#cbd5e1" stroke-width="2"/><line x1="76" y1="8" x2="76" y2="48" stroke="#cbd5e1" stroke-width="2"/><line x1="24" y1="36" x2="76" y2="16" stroke="#94a3b8" stroke-width="2"/><line x1="24" y1="16" x2="76" y2="40" stroke="#dc2626" stroke-width="2.8"/><circle cx="24" cy="16" r="3" fill="#dc2626"/><circle cx="76" cy="40" r="3" fill="#dc2626"/>`),
+    dumbbellChart: s(`<line x1="26" y1="16" x2="76" y2="16" stroke="#2563eb" stroke-width="3"/><circle cx="26" cy="16" r="4.5" fill="#fff" stroke="#334155" stroke-width="2"/><circle cx="76" cy="16" r="4.5" fill="#2563eb"/><line x1="68" y1="38" x2="34" y2="38" stroke="#dc2626" stroke-width="3"/><circle cx="68" cy="38" r="4.5" fill="#fff" stroke="#334155" stroke-width="2"/><circle cx="34" cy="38" r="4.5" fill="#dc2626"/>`),
+    scatterPlot: s(`<line x1="12" y1="44" x2="88" y2="12" stroke="#93c5fd" stroke-width="1.5" stroke-dasharray="3 2"/><circle cx="20" cy="40" r="3.5" fill="#2563eb"/><circle cx="38" cy="34" r="3.5" fill="#2563eb"/><circle cx="56" cy="26" r="3.5" fill="#2563eb"/><circle cx="78" cy="16" r="3.5" fill="#2563eb"/><circle cx="32" cy="12" r="5" fill="#dc2626" stroke="#fff" stroke-width="1.5"/>`),
+    funnelChart: s(`<polygon points="12,8 88,8 78,20 22,20" fill="#1e3a8a"/><polygon points="22,22 78,22 66,34 34,34" fill="#2563eb"/><polygon points="34,36 66,36 58,48 42,48" fill="#60a5fa"/><circle cx="84" cy="30" r="4" fill="#dc2626"/>`),
+    // 3. breakdown (8)
+    donut: s(`<circle cx="34" cy="28" r="18" fill="none" stroke="#1e3a8a" stroke-width="9" stroke-dasharray="56 120"/><circle cx="34" cy="28" r="18" fill="none" stroke="#60a5fa" stroke-width="9" stroke-dasharray="34 120" stroke-dashoffset="-56"/><circle cx="34" cy="28" r="18" fill="none" stroke="#bfdbfe" stroke-width="9" stroke-dasharray="25 120" stroke-dashoffset="-90"/><rect x="62" y="14" width="28" height="4" rx="2" fill="#1e3a8a"/><rect x="62" y="26" width="24" height="4" rx="2" fill="#60a5fa"/><rect x="62" y="38" width="20" height="4" rx="2" fill="#bfdbfe"/>`),
+    stacked100Bar: s(`<rect x="14" y="8" width="16" height="14" fill="#1e3a8a"/><rect x="14" y="22" width="16" height="16" fill="#3b82f6"/><rect x="14" y="38" width="16" height="10" fill="#bfdbfe"/><rect x="42" y="8" width="16" height="20" fill="#1e3a8a"/><rect x="42" y="28" width="16" height="12" fill="#3b82f6"/><rect x="42" y="40" width="16" height="8" fill="#bfdbfe"/><rect x="70" y="8" width="16" height="26" fill="#1e3a8a"/><rect x="70" y="34" width="16" height="8" fill="#3b82f6"/><rect x="70" y="42" width="16" height="6" fill="#bfdbfe"/>`),
+    smallMultiples: s(`<rect x="8" y="6" width="38" height="20" rx="3" fill="#f1f5f9"/><polyline points="12,22 22,17 34,13 42,9" fill="none" stroke="#2563eb" stroke-width="2"/><rect x="54" y="6" width="38" height="20" rx="3" fill="#f1f5f9"/><polyline points="58,20 70,18 82,19 88,16" fill="none" stroke="#2563eb" stroke-width="2"/><rect x="8" y="30" width="38" height="20" rx="3" fill="#f1f5f9"/><polyline points="12,44 24,42 36,41 42,40" fill="none" stroke="#2563eb" stroke-width="2"/><rect x="54" y="30" width="38" height="20" rx="3" fill="#f1f5f9"/><polyline points="58,42 70,36 82,42 88,34" fill="none" stroke="#2563eb" stroke-width="2"/>`),
+    butterflyChart: s(`<rect x="20" y="10" width="22" height="9" rx="2" fill="#94a3b8"/><rect x="58" y="10" width="30" height="9" rx="2" fill="#2563eb"/><rect x="12" y="24" width="30" height="9" rx="2" fill="#94a3b8"/><rect x="58" y="24" width="24" height="9" rx="2" fill="#2563eb"/><rect x="28" y="38" width="14" height="9" rx="2" fill="#94a3b8"/><rect x="58" y="38" width="18" height="9" rx="2" fill="#2563eb"/>`),
+    pictogramChart: s(`<circle cx="20" cy="18" r="4" fill="#2563eb"/><rect x="15" y="23" width="10" height="10" rx="2" fill="#2563eb"/><circle cx="38" cy="18" r="4" fill="#2563eb"/><rect x="33" y="23" width="10" height="10" rx="2" fill="#2563eb"/><circle cx="56" cy="18" r="4" fill="#2563eb"/><rect x="51" y="23" width="10" height="10" rx="2" fill="#2563eb"/><circle cx="74" cy="18" r="4" fill="none" stroke="#94a3b8" stroke-dasharray="2 1"/><rect x="69" y="23" width="10" height="10" rx="2" fill="none" stroke="#94a3b8" stroke-dasharray="2 1"/>`),
+    paretoChart: s(`<rect x="12" y="12" width="14" height="36" fill="#1e3a8a"/><rect x="30" y="22" width="14" height="26" fill="#2563eb"/><rect x="48" y="32" width="14" height="16" fill="#60a5fa"/><rect x="66" y="40" width="14" height="8" fill="#cbd5e1"/><polyline points="19,28 37,16 55,10 73,8" fill="none" stroke="#0f172a" stroke-width="2"/><line x1="8" y1="15" x2="90" y2="15" stroke="#dc2626" stroke-width="1.2" stroke-dasharray="3 2"/>`),
+    histogramChart: s(`<rect x="10" y="38" width="16" height="10" fill="#60a5fa" stroke="#fff"/><rect x="26" y="26" width="16" height="22" fill="#3b82f6" stroke="#fff"/><rect x="42" y="10" width="16" height="38" fill="#1e3a8a" stroke="#fff"/><rect x="58" y="20" width="16" height="28" fill="#2563eb" stroke="#fff"/><rect x="74" y="36" width="16" height="12" fill="#93c5fd" stroke="#fff"/>`),
+    waterfallChart: s(`<rect x="8" y="26" width="14" height="22" fill="#1e3a8a"/><rect x="26" y="14" width="14" height="12" fill="#2563eb"/><rect x="44" y="14" width="14" height="10" fill="#dc2626"/><rect x="62" y="16" width="14" height="8" fill="#2563eb"/><rect x="80" y="16" width="14" height="32" fill="#0f172a"/><line x1="22" y1="26" x2="26" y2="26" stroke="#94a3b8" stroke-dasharray="2 1"/><line x1="40" y1="14" x2="44" y2="14" stroke="#94a3b8" stroke-dasharray="2 1"/>`)
   };
   return previews[variant] || previews.column;
 }
@@ -9645,6 +10635,9 @@ async function loadProjectFile(file, handle = null, serverMeta = null) {
     }
 
     const loaded = parseProject(text);
+    // html-card 스크립트: 신뢰한 파일(경로 + 스크립트 서명 일치)이면 바로 실행, 아니면 실행 여부를 묻는다.
+    const trustFileKey = serverMeta?.filePath || file.path || `name:${file.name || "local-ppt.txt"}`;
+    await resolveHtmlScriptPolicyForPages(loaded.pages, trustFileKey, serverMeta?.filePath || file.path || file.name || "");
     bgmController.stopAll();
     clearAudioAssetStore();
     Object.values(loaded.audioAssets || {}).forEach((asset) => {
@@ -9659,6 +10652,14 @@ async function loadProjectFile(file, handle = null, serverMeta = null) {
     state.selectedPageIndices = new Set([state.currentPageIndex]);
     state.pageSelectionAnchor = state.currentPageIndex;
     state.history = [];
+    state.redoStack = [];
+    state.customColorSlots = null;
+    state.selectedCell = null;
+    state.selectedCells = null;
+    if (typeof isAnimMode !== "undefined" && isAnimMode) {
+      isAnimMode = false;
+      setAnimType(currentAnimType);
+    }
     state.selectedIds.clear();
     state.guides = [];
     hideTextToolbar();
@@ -9695,7 +10696,8 @@ async function loadProjectFile(file, handle = null, serverMeta = null) {
 
     try {
       render();
-      snapshot();
+      // snapshot()은 '변경 직전'에 호출하는 구조라 불러온 직후에는 호출하지 않는다(첫 Undo가 무동작이 되는 문제).
+      updateUndoButton();
     } catch (renderError) {
       console.error("loadProjectFile render error:", renderError);
       window.alert(`파일은 불러왔지만 화면 표시 중 오류가 발생했습니다.\n${renderError.message}`);
@@ -10055,6 +11057,7 @@ async function saveProjectAsViaServerDialog(defaultName) {
   currentProjectFileHandle = null;
   currentServerFilePath = data.filePath || "";
   currentProjectFileName = data.fileName || defaultName;
+  rememberHtmlScriptTrustAfterSave(currentServerFilePath);
   if (data.folderPath) currentFolderPath = data.folderPath;
   document.title = `Local PPT 2 — ${currentProjectFileName}`;
   updateFilePathDisplay();
@@ -10080,6 +11083,7 @@ async function saveProjectDirectViaServer(filePath) {
     hasLocalFsApi = true;
     currentServerFilePath = data.filePath || filePath;
     currentProjectFileName = data.fileName || currentProjectFileName;
+    rememberHtmlScriptTrustAfterSave(currentServerFilePath);
     if (data.folderPath) currentFolderPath = data.folderPath;
     document.title = `Local PPT 2 — ${currentProjectFileName}`;
     updateFilePathDisplay();
@@ -10246,7 +11250,9 @@ function showSaveToast(message) {
 
   toast = document.createElement("div");
   toast.className = "save-toast-notification";
-  toast.innerHTML = `<span>${message}</span>`;
+  const toastText = document.createElement("span");
+  toastText.textContent = String(message ?? "");
+  toast.append(toastText);
   document.body.appendChild(toast);
 
   setTimeout(() => {
@@ -10700,9 +11706,29 @@ const categoryToggles = [
   { toggle: "#catToggle_card", grid: "#catGrid_card" },
   { toggle: "#catToggle_compare", grid: "#catGrid_compare" },
   { toggle: "#catToggle_diagram", grid: "#catGrid_diagram" },
-  { toggle: "#catToggle_chart", grid: "#catGrid_chart" },
+  { toggle: "#catToggle_chart", grid: "#catChartPanel" },
   { toggle: "#catToggle_image", grid: "#catGrid_image" }
 ];
+
+$("#chartCategoryTabs")?.addEventListener("click", (event) => {
+  const tabBtn = event.target.closest("[data-chart-tab]");
+  if (!tabBtn) return;
+  activeChartTab = tabBtn.dataset.chartTab || "progress";
+  renderChartCategoryGrid();
+  const page = currentPage();
+  if (page) {
+    document.querySelectorAll("[data-chart-variant]").forEach((button) => {
+      const selected = page.template === "object" && page.objectCategory === "chart" && button.dataset.chartVariant === page.variant;
+      button.classList.toggle("is-selected", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
+    document.querySelectorAll("#catGrid_chart [data-layout-variant]").forEach((button) => {
+      const selected = page.template === "object" && page.objectCategory === "layout" && button.dataset.layoutVariant === page.variant;
+      button.classList.toggle("is-selected", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
+  }
+});
 
 categoryToggles.forEach(({ toggle, grid }) => {
   $(toggle)?.addEventListener("click", () => {
@@ -11232,7 +12258,9 @@ $("#mergeCardsButton")?.addEventListener("click", () => {
   }
   mergeSelectedCards();
 });
-$("#undoButton")?.addEventListener("click", undo);
+$("#undoButton")?.addEventListener("click", () => undo());
+$("#redoButton")?.addEventListener("click", () => redo());
+updateUndoButton();
 
 function hasPartialInlineSelection() {
   if (!activeEditingTextElement || !activeEditingTextElement.isConnected) return false;
@@ -11719,6 +12747,12 @@ function toggleAnimMode(active) {
 
 function reorderAnimOrders(page, deletedOrder) {
   if (!page || !Array.isArray(page.objects)) return;
+  // 같은 순번(Ctrl+클릭 동시 실행)을 쓰는 개체가 남아 있으면 순번이 비지 않았으므로 당기지 않는다.
+  const orderStillUsed = page.objects.some((obj) => {
+    const { animIn, animOut } = getObjectAnim(obj);
+    return animIn === deletedOrder || animOut === deletedOrder;
+  });
+  if (orderStillUsed) return;
   page.objects.forEach((obj) => {
     if (typeof obj.animIn === "number" && obj.animIn > deletedOrder) {
       obj.animIn -= 1;
@@ -12458,9 +13492,17 @@ function openPresenterWindow() {
 
 $("#presenterWindowButton")?.addEventListener("click", openPresenterWindow);
 
-$("#fullscreenButton").addEventListener("click", () => {
+function hasOpenDialogModal() {
+  return Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).some((el) => {
+    if (el.hidden) return false;
+    const style = window.getComputedStyle(el);
+    return style.display !== "none" && style.visibility !== "hidden";
+  });
+}
+
+function toggleFullscreenPresentation() {
   if (document.fullscreenElement) {
-    document.exitFullscreen();
+    document.exitFullscreen()?.catch?.(() => {});
     return;
   }
   // 전체 화면 확장 직후 편집 화면의 개체가 1~2프레임 번쩍이며 사라지지 않도록 사전 즉시 숨김 적용
@@ -12470,15 +13512,21 @@ $("#fullscreenButton").addEventListener("click", () => {
   updateFullscreenAnimState({ immediate: true });
   const req = stage.requestFullscreen?.();
   if (req && typeof req.catch === "function") {
-    req.catch(() => {
+    req.catch((err) => {
+      console.warn("Fullscreen request rejected:", err);
       stage.classList.remove("is-fullscreen");
       document.body.classList.remove("is-fullscreen");
       stage.querySelectorAll(".fullscreen-anim-hidden, .fullscreen-anim-visible, .fullscreen-anim-instant").forEach((element) => {
         element.classList.remove("fullscreen-anim-hidden", "fullscreen-anim-visible", "fullscreen-anim-instant");
       });
+      if (typeof showSaveToast === "function") {
+        showSaveToast("⚠️ 전체 화면 전환이 차단되었습니다. 상단 '전체 화면 F' 버튼을 눌러 주세요.");
+      }
     });
   }
-});
+}
+
+$("#fullscreenButton")?.addEventListener("click", toggleFullscreenPresentation);
 
 let isPresentPageInitialized = false;
 
@@ -12492,6 +13540,8 @@ if (syncChannel) {
         return;
       }
       if (data.action === "SYNC_STATE") {
+        htmlScriptPolicy.allowed = data.htmlScriptsAllowed !== false;
+        htmlScriptPolicy.mode = htmlScriptPolicy.allowed ? "session" : "deny";
         state.design = data.design || state.design;
         state.customPalette = data.customPalette || null;
         state.fixedOverlays = data.fixedOverlays || defaultFixedOverlays();
@@ -12652,7 +13702,7 @@ if (syncChannel) {
           });
         }
         if (found) {
-          snapshot();
+          // 발표 창의 타이머 조작은 편집 실행 취소 기록에 남기지 않는다.
           updateRunningTimerDisplays();
           renderStage();
           if (data.isRunning) {
@@ -12682,7 +13732,8 @@ if (isPresentMode) {
   const urlParams = new URLSearchParams(window.location.search);
   const pageFromUrl = parseInt(urlParams.get("page"), 10);
   if (!isNaN(pageFromUrl) && pageFromUrl >= 0) {
-    state.currentPageIndex = pageFromUrl;
+    // SYNC_STATE가 도착하기 전 기본 상태에서도 범위를 벗어난 인덱스가 되지 않도록 제한
+    state.currentPageIndex = Math.min(pageFromUrl, Math.max(0, (state.pages?.length || 1) - 1));
   }
 
   try {
@@ -12743,21 +13794,8 @@ if (isPresentMode) {
     }
   });
 
-  stage?.addEventListener("click", (e) => {
-    if (Date.now() < presentTextState.suppressNextStageClickUntil) return;
-    if (e.target.closest(".timer-object-card, .bgm-present-control, .present-text-layer, .present-text-note, .present-zoom-hud, button, input, select, a, .html-content-wrapper, .html-card-object")) return;
-    if (presentZoomState.active) {
-      e.preventDefault();
-      e.stopPropagation();
-      const local = clientToStageLocal(e.clientX, e.clientY);
-      presentZoomState.focusX = local.x;
-      presentZoomState.focusY = local.y;
-      presentZoomState.pinned = !presentZoomState.pinned;
-      updatePresentMagnifierPosition();
-      return;
-    }
-    navigateFullscreenNext();
-  });
+  // 빈 배경 클릭 진행은 아래 공통 캡처 핸들러(stage click, capture)에서 한 번만 처리한다.
+  // (이전에는 여기에도 버블 핸들러가 있어 한 번 클릭에 두 단계씩 진행되었다.)
 
   window.addEventListener("beforeunload", () => {
     clearPresentTextNotes();
@@ -12780,9 +13818,12 @@ stage?.addEventListener("input", () => {
 document.addEventListener("fullscreenchange", () => {
   if (document.fullscreenElement) {
     state.selectedIds.clear();
+    // 썸네일 다중 선택이 남아 있으면 발표 중 키 입력으로 여러 슬라이드가 지워질 수 있어 초기화한다.
+    state.selectedPageIndices = new Set([state.currentPageIndex]);
+    state.pageSelectionAnchor = state.currentPageIndex;
     stage.classList.add("is-fullscreen");
     document.body.classList.add("is-fullscreen");
-    fullscreenAnimStep = 0;
+    if (!isPresentMode) fullscreenAnimStep = 0;
     try {
       if (navigator.keyboard && typeof navigator.keyboard.lock === "function") {
         navigator.keyboard.lock(["Escape"]).catch(() => {});
@@ -12800,6 +13841,15 @@ document.addEventListener("fullscreenchange", () => {
     } catch (err) {}
     clearPresentTextNotes();
     resetPresentZoom();
+    if (isPresentMode) {
+      // 이중 창 발표 창은 항상 발표 레이아웃(is-fullscreen)을 유지하고, 진행 단계도 보존한다.
+      updateStageScale();
+      requestAnimationFrame(() => {
+        updateStageScale();
+        fitAllText();
+      });
+      return;
+    }
     stage.classList.remove("is-fullscreen");
     document.body.classList.remove("is-fullscreen");
     fullscreenAnimStep = 0;
@@ -12810,7 +13860,6 @@ document.addEventListener("fullscreenchange", () => {
       bgmController.exitPresentation();
     }
     resetLayoutScrollPositions();
-    snapshot();
     updateRunningTimerDisplays();
     renderStage();
     requestAnimationFrame(() => {
@@ -12926,6 +13975,7 @@ stage.addEventListener("pointerdown", (event) => {
   const end = () => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", end);
+    window.removeEventListener("pointercancel", end);
     box.remove();
     renderControls();
     if (state.selectedIds.size === 1) {
@@ -12940,6 +13990,7 @@ stage.addEventListener("pointerdown", (event) => {
 
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", end);
+  window.addEventListener("pointercancel", end);
 });
 
 $("#stageCopyBtn")?.addEventListener("click", () => executeCopy());
@@ -13037,6 +14088,10 @@ window.addEventListener("paste", (event) => {
   if (isEditingInput || isEditingEditable) {
     return;
   }
+  // 발표/전체 화면 중에는 슬라이드·개체 붙여넣기를 허용하지 않는다.
+  if (isPresentationOrFullscreenActive()) {
+    return;
+  }
 
   // 1. 앱 내부에서 슬라이드나 개체를 복사한 경우: 내부 복사본 붙여넣기 최우선!
   if (internalCopyType && (copiedPage || (copiedObjects && copiedObjects.length > 0))) {
@@ -13089,7 +14144,9 @@ function saveToSharedClipboard(type, payload = {}) {
     };
     localStorage.setItem(SHARED_CLIPBOARD_STORAGE_KEY, JSON.stringify(data));
   } catch (err) {
+    // 저장 공간 초과(큰 이미지 등)로 실패하면 이전 복사본이 붙여넣어지지 않도록 공유 클립보드를 비운다.
     console.warn("Shared clipboard write warning:", err);
+    try { localStorage.removeItem(SHARED_CLIPBOARD_STORAGE_KEY); } catch (removeErr) {}
   }
 }
 
@@ -13098,7 +14155,7 @@ function readFromSharedClipboard() {
     const raw = localStorage.getItem(SHARED_CLIPBOARD_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && (parsed.type === "objects" || parsed.type === "page")) {
+    if (parsed && typeof parsed === "object" && (parsed.type === "objects" || parsed.type === "page" || parsed.type === "pages")) {
       return parsed;
     }
   } catch (err) {
@@ -13148,6 +14205,13 @@ window.addEventListener("storage", (event) => {
         pasteOffsetCount = 0;
       } else if (data && data.type === "page" && data.page) {
         copiedPage = data.page;
+        copiedPages = [data.page];
+        copiedObjects = [];
+        copiedFromPageId = null;
+        pasteOffsetCount = 0;
+      } else if (data && data.type === "pages" && Array.isArray(data.pages) && data.pages.length) {
+        copiedPages = data.pages;
+        copiedPage = data.pages[0];
         copiedObjects = [];
         copiedFromPageId = null;
         pasteOffsetCount = 0;
@@ -13252,7 +14316,10 @@ function executeCopy() {
 
 function executePaste() {
   const shared = readFromSharedClipboard();
-  if (shared) {
+  // 이 탭에서 더 최근에 복사한 내용이 있으면 오래된 공유 클립보드보다 메모리 복사본을 우선한다.
+  const sharedIsStale = shared && typeof lastInternalCopyTime === "number" && lastInternalCopyTime > 0
+    && Number(shared.timestamp || 0) + 50 < lastInternalCopyTime;
+  if (shared && !sharedIsStale) {
     if (shared.type === "objects" && Array.isArray(shared.objects) && shared.objects.length > 0) {
       return pasteCopiedObjects(shared.objects, shared.sourcePageId, shared.sourcePalette);
     }
@@ -13498,6 +14565,59 @@ function moveSelectedObjectsByArrow(arrowKey, isShift, isModifier) {
   return true;
 }
 
+function handleTimerShortcutKeys(event, modifier, presentationActive) {
+  const page = currentPage();
+  let targetTimers = [];
+  if (presentationActive) {
+    const pageTimers = (page?.objects || []).filter((o) => o.type === "timer");
+    const runningTimers = pageTimers.filter((o) => o.isRunning);
+    targetTimers = runningTimers.length ? runningTimers : pageTimers;
+  } else {
+    targetTimers = (page?.objects || []).filter((o) => state.selectedIds.has(o.id) && o.type === "timer");
+  }
+  if (!targetTimers.length) return false;
+
+  if (event.shiftKey && ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown"].includes(event.key)) {
+    event.preventDefault();
+    event.stopPropagation();
+    let delta = 0;
+    if (event.key === "ArrowRight") delta = 10;
+    else if (event.key === "ArrowLeft") delta = -10;
+    else if (event.key === "ArrowUp") delta = 60;
+    else if (event.key === "ArrowDown") delta = -60;
+    if (!isPresentMode && !presentationActive) snapshot();
+    targetTimers.forEach((timer) => {
+      if (timer.mode === "stopwatch") {
+        timer.elapsedSeconds = Math.max(0, (timer.elapsedSeconds || 0) + delta);
+      } else {
+        const curRem = typeof timer.remainingSeconds === "number" ? timer.remainingSeconds : (timer.duration || 300);
+        timer.remainingSeconds = Math.max(0, curRem + delta);
+        timer.duration = Math.max(0, (timer.duration || 300) + delta);
+      }
+      if (isPresentMode) broadcastTimerUpdate(timer);
+    });
+    if (!isPresentMode) broadcastState();
+    updateRunningTimerDisplays();
+    return true;
+  }
+
+  if (modifier && ["ArrowUp", "ArrowDown"].includes(event.key)) {
+    event.preventDefault();
+    event.stopPropagation();
+    const scaleDelta = event.key === "ArrowUp" ? 0.1 : -0.1;
+    if (!isPresentMode && !presentationActive) snapshot();
+    targetTimers.forEach((timer) => {
+      const curScale = typeof timer.timerFontSizeScale === "number" ? timer.timerFontSizeScale : 1.0;
+      timer.timerFontSizeScale = Math.max(0.3, Math.min(3.0, Math.round((curScale + scaleDelta) * 10) / 10));
+      if (isPresentMode) broadcastTimerUpdate(timer);
+    });
+    if (!isPresentMode) broadcastState();
+    updateRunningTimerDisplays();
+    return true;
+  }
+  return false;
+}
+
 document.addEventListener("keydown", (event) => {
   const isFullscreen = document.fullscreenElement === stage || document.fullscreenElement === document.documentElement;
   const modifier = event.ctrlKey || event.metaKey;
@@ -13528,7 +14648,7 @@ document.addEventListener("keydown", (event) => {
       }
       try { navigator.keyboard?.unlock?.(); } catch (err) {}
       if (isPresentMode) window.close();
-      else if (document.fullscreenElement) document.exitFullscreen();
+      else if (document.fullscreenElement) document.exitFullscreen()?.catch?.(() => {});
       return;
     }
     if (isEditingText) return;
@@ -13563,6 +14683,18 @@ document.addEventListener("keydown", (event) => {
         return;
       }
     }
+    // 발표/전체 화면에서는 타이머 조절과 전체 화면 전환(F)만 허용하고,
+    // 삭제·붙여넣기·실행 취소·애니메이션 삭제 등 편집 단축키는 차단한다.
+    if (event.isComposing || event.keyCode === 229) return;
+    if (handleTimerShortcutKeys(event, modifier, true)) return;
+    const presentKey = event.key ? event.key.toLowerCase() : "";
+    const isPresentFullscreenKey = !modifier && !event.altKey
+      && (event.keyCode === 70 || event.code === "KeyF" || presentKey === "f" || presentKey === "ㄹ");
+    if (isPresentFullscreenKey) {
+      event.preventDefault();
+      toggleFullscreenPresentation();
+    }
+    return;
   }
 
   if (event.isComposing || event.keyCode === 229) return;
@@ -13571,69 +14703,7 @@ document.addEventListener("keydown", (event) => {
   const keyCode = event.keyCode;
 
   const page = currentPage();
-  let targetTimers = [];
-
-  if (isFullscreen || isPresentMode) {
-    const pageTimers = (page?.objects || []).filter((o) => o.type === "timer");
-    const runningTimers = pageTimers.filter((o) => o.isRunning);
-    targetTimers = runningTimers.length ? runningTimers : pageTimers;
-  } else {
-    targetTimers = (page?.objects || []).filter((o) => state.selectedIds.has(o.id) && o.type === "timer");
-  }
-
-  if (targetTimers.length > 0) {
-    if (event.shiftKey && ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown"].includes(event.key)) {
-      event.preventDefault();
-      event.stopPropagation();
-      let delta = 0;
-      if (event.key === "ArrowRight") delta = 10;
-      else if (event.key === "ArrowLeft") delta = -10;
-      else if (event.key === "ArrowUp") delta = 60;
-      else if (event.key === "ArrowDown") delta = -60;
-
-      targetTimers.forEach((timer) => {
-        if (timer.mode === "stopwatch") {
-          timer.elapsedSeconds = Math.max(0, (timer.elapsedSeconds || 0) + delta);
-        } else {
-          const curRem = typeof timer.remainingSeconds === "number" ? timer.remainingSeconds : (timer.duration || 300);
-          timer.remainingSeconds = Math.max(0, curRem + delta);
-          timer.duration = Math.max(0, (timer.duration || 300) + delta);
-        }
-        if (isPresentMode) {
-          broadcastTimerUpdate(timer);
-        }
-      });
-
-      if (!isPresentMode) {
-        snapshot();
-        broadcastState();
-      }
-      updateRunningTimerDisplays();
-      return;
-    }
-
-    if (modifier && ["ArrowUp", "ArrowDown"].includes(event.key)) {
-      event.preventDefault();
-      event.stopPropagation();
-      const scaleDelta = event.key === "ArrowUp" ? 0.1 : -0.1;
-
-      targetTimers.forEach((timer) => {
-        const curScale = typeof timer.timerFontSizeScale === "number" ? timer.timerFontSizeScale : 1.0;
-        timer.timerFontSizeScale = Math.max(0.3, Math.min(3.0, Math.round((curScale + scaleDelta) * 10) / 10));
-        if (isPresentMode) {
-          broadcastTimerUpdate(timer);
-        }
-      });
-
-      if (!isPresentMode) {
-        snapshot();
-        broadcastState();
-      }
-      updateRunningTimerDisplays();
-      return;
-    }
-  }
-
+  if (handleTimerShortcutKeys(event, modifier, false)) return;
   const isArrowKey = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key);
   if (isArrowKey && !isEditingText && state.selectedIds.size > 0 && !isPresentMode && !isFullscreen) {
     event.preventDefault();
@@ -13739,6 +14809,8 @@ document.addEventListener("keydown", (event) => {
   }
 
   if (event.key === "Escape" || keyCode === 27) {
+    // 사이드바 입력란·모달 textarea에서 Esc는 선택 해제/재렌더를 일으키지 않는다.
+    if (inFormField) return;
     if (isAnimMode) {
       toggleAnimMode(false);
       return;
@@ -13799,7 +14871,14 @@ document.addEventListener("keydown", (event) => {
   }
   if (isUndoKey && !isEditingText) {
     event.preventDefault();
-    undo();
+    if (event.shiftKey) redo();
+    else undo();
+    return;
+  }
+  const isRedoKey = modifier && !event.shiftKey && (keyCode === 89 || code === "KeyY" || key === "y" || key === "ㅛ");
+  if (isRedoKey && !isEditingText) {
+    event.preventDefault();
+    redo();
     return;
   }
   if (event.key === "Tab" && !isEditingText) {
@@ -13815,16 +14894,13 @@ document.addEventListener("keydown", (event) => {
       return;
     }
   }
-  const isFullscreenKey = (keyCode === 70 || code === "KeyF" || key === "f" || key === "ㄹ") && !isEditingText;
+  const isFullscreenKey = !modifier && !event.altKey
+    && (keyCode === 70 || code === "KeyF" || key === "f" || key === "ㄹ")
+    && !isEditingText
+    && !hasOpenDialogModal();
   if (isFullscreenKey) {
     event.preventDefault();
-    $("#fullscreenButton").click();
-  }
-  if (event.key === "Escape") {
-    state.selectedIds.clear();
-    state.guides = [];
-    hideTextToolbar();
-    renderStage();
+    toggleFullscreenPresentation();
   }
 });
 
@@ -13913,6 +14989,50 @@ function createAiMindmapPage(slide) {
   return page;
 }
 
+// AI 슬라이드를 SVG 객체로 만들 때, 원본 데이터를 변환할 수 없으면 샘플을 노출하지 않도록
+// 항목 텍스트를 그대로 담는 기존(레거시) 템플릿으로 대체한다.
+const AI_SVG_DIAGRAM_FALLBACK = { gantt: "timeline", treemap: "connectedCircles", swimlane: "process", sankey: "process", flowchart: "process", fishbone: "connectedCircles", mindmapSvg: "connectedCircles" };
+
+function resolveAiSvgObjectText(page, category, items, chartData, titleText) {
+  const variant = page.variant;
+  if (category === "diagram" && SVG_DIAGRAM_VARIANTS.has(variant)) {
+    const samples = window.PptSvgDiagramSamples;
+    const converted = samples?.fromBlocksToDiagramText
+      ? samples.fromBlocksToDiagramText(variant, items.map((text) => ({ text })), titleText)
+      : "";
+    const sampleText = samples?.getDefaultText?.(variant) || "";
+    if (converted && converted.trim() && converted !== sampleText) {
+      return { type: "svg-diagram", rawText: converted };
+    }
+    if (variant === "quadrant") {
+      page.quadrantLegacyMode = true;
+    } else {
+      page.variant = AI_SVG_DIAGRAM_FALLBACK[variant] || "process";
+    }
+    return null;
+  }
+  if (category === "chart" && REPORT_CHART_VARIANTS.has(variant)) {
+    const samples = window.PptReportChartSamples;
+    const canConvert = samples?.canConvertLegacyChart
+      ? samples.canConvertLegacyChart(variant)
+      : DUAL_MODE_CHART_VARIANTS.has(variant);
+    if (canConvert && samples?.fromLegacyChartToReportText) {
+      const converted = samples.fromLegacyChartToReportText(variant, chartData, titleText);
+      const sampleText = samples.getDefaultText?.(variant) || "";
+      if (converted && converted.trim() && converted !== sampleText) {
+        return { type: "report-chart", rawText: converted };
+      }
+    }
+    if (DUAL_MODE_CHART_VARIANTS.has(variant)) {
+      page.chartLegacyMode = true;
+    } else {
+      page.variant = "column";
+    }
+    return null;
+  }
+  return null;
+}
+
 function createAiObjectPage(slide) {
   const requestedCategory = normalizeAiText(slide?.category, 20).toLowerCase();
   const category = Object.hasOwn(AI_OBJECT_VARIANTS, requestedCategory) ? requestedCategory : "layout";
@@ -13933,6 +15053,8 @@ function createAiObjectPage(slide) {
   page.template = "object";
   page.objectCategory = category;
   page.variant = variant;
+  const slideTitleText = normalizeAiText(slide?.title, 100) || "핵심 내용";
+  const svgOverride = resolveAiSvgObjectText(page, category, items, chartData, slideTitleText);
   const requestedCount = category === "chart"
     ? chartData.length
     : tableData.length > 1
@@ -13941,7 +15063,13 @@ function createAiObjectPage(slide) {
   buildObjectTemplate(page, requestedCount);
 
   const title = page.objects.find((object) => object.role === "page-title");
-  if (title) title.text = normalizeAiText(slide?.title, 100) || "핵심 내용";
+  if (title) title.text = slideTitleText;
+
+  // SVG 다이어그램·리포트 차트에는 샘플 대신 AI가 보낸 원본 데이터를 넣는다.
+  if (svgOverride) {
+    const svgObject = page.objects.find((object) => object.type === svgOverride.type);
+    if (svgObject) svgObject.rawText = svgOverride.rawText;
+  }
 
   if (category === "chart") {
     const chart = page.objects.find((object) => object.type === "chart");
@@ -13986,12 +15114,14 @@ window.LocalPptApp = {
     state.fixedOverlays = options.fixedOverlays || defaultFixedOverlays();
     state.bgm = null;
     state.pages = [createCoverPage()];
+    resetHtmlScriptPolicy(true);
     state.currentPageIndex = 0;
     state.selectedPageIndices = new Set([0]);
     state.pageSelectionAnchor = 0;
     state.selectedIds.clear();
     state.guides = [];
     state.history = [];
+    state.redoStack = [];
     currentProjectFileHandle = null;
     currentServerFilePath = "";
     currentProjectFileName = "local-ppt.txt";
@@ -14017,12 +15147,14 @@ window.LocalPptApp = {
     cover.objects.find((object) => object.role === "cover-title").text = title;
     cover.objects.find((object) => object.role === "cover-subtitle").text = String(presentation?.subtitle || "AI가 생성한 프레젠테이션 초안").trim().slice(0, 160);
     state.pages = [cover, ...slides.map(createAiContentPage)];
+    resetHtmlScriptPolicy(true);
     state.currentPageIndex = 0;
     state.selectedPageIndices = new Set([0]);
     state.pageSelectionAnchor = 0;
     state.selectedIds.clear();
     state.guides = [];
     state.history = [];
+    state.redoStack = [];
     currentProjectFileHandle = null;
     currentServerFilePath = "";
     currentProjectFileName = "local-ppt.txt";
@@ -14078,4 +15210,338 @@ function enforceViewportScrollLock() {
 window.addEventListener("scroll", enforceViewportScrollLock, { passive: true });
 window.addEventListener("resize", enforceViewportScrollLock);
 document.addEventListener("focusin", enforceViewportScrollLock);
+
+// ===== SVG Diagram & Report Chart Studio Controls & Shared Modal Bindings =====
+let diagramInputTimer = null;
+let diagramInputSnapshotted = false;
+let diagramModalTargetObject = null;
+let diagramModalMode = "diagram"; // "diagram" | "report-chart"
+
+function renderModalPreviewSvg(object, textValue) {
+  if (!object) return "";
+  if (diagramModalMode === "report-chart" && window.PptReportChartEngine) {
+    const cfg = object.chartConfig || { fontSize: 13, colorTheme: "theme", customColor: "#2563eb" };
+    return window.PptReportChartEngine.render(object.chartType, textValue, {
+      ...cfg,
+      computedAccent: getResolvedStageAccentColor()
+    }).svg;
+  }
+  if (window.PptSvgDiagramEngine) {
+    const cfg = object.diagramConfig || { fontSize: 13, colorTheme: "theme", customColor: "#2563eb" };
+    return window.PptSvgDiagramEngine.render(object.diagramType, textValue, {
+      ...cfg,
+      computedAccent: getResolvedStageAccentColor()
+    }).svg;
+  }
+  return "";
+}
+
+function openDiagramEditorModal(object) {
+  const modal = $("#diagramEditorModal");
+  const textarea = $("#diagramModalTextarea");
+  const titleEl = $("#diagramEditorModalTitle");
+  const hintEl = $("#diagramEditorModalHint");
+  const previewEl = $("#diagramModalPreview");
+  if (!modal || !textarea || !object) return;
+
+  diagramModalMode = "diagram";
+  diagramModalTargetObject = object;
+  const label = diagrams[object.diagramType]?.name || object.diagramType;
+  if (titleEl) titleEl.textContent = `📊 ${label} 데이터 편집`;
+  if (hintEl) hintEl.textContent = window.PptSvgDiagramSamples?.getSyntaxHint?.(object.diagramType) || "";
+  textarea.value = object.rawText || "";
+  modal.hidden = false;
+  if (previewEl) previewEl.innerHTML = renderModalPreviewSvg(object, textarea.value);
+  textarea.focus();
+}
+
+function openReportChartEditorModal(object) {
+  const modal = $("#diagramEditorModal");
+  const textarea = $("#diagramModalTextarea");
+  const titleEl = $("#diagramEditorModalTitle");
+  const hintEl = $("#diagramEditorModalHint");
+  const previewEl = $("#diagramModalPreview");
+  if (!modal || !textarea || !object) return;
+
+  diagramModalMode = "report-chart";
+  diagramModalTargetObject = object;
+  const label = charts[object.chartType]?.name || object.chartType;
+  if (titleEl) titleEl.textContent = `📈 ${label} 데이터 편집`;
+  if (hintEl) hintEl.textContent = window.PptReportChartSamples?.getSyntaxHint?.(object.chartType) || "";
+  textarea.value = object.rawText || "";
+  modal.hidden = false;
+  if (previewEl) previewEl.innerHTML = renderModalPreviewSvg(object, textarea.value);
+  textarea.focus();
+}
+
+function closeDiagramEditorModal() {
+  const modal = $("#diagramEditorModal");
+  if (modal) modal.hidden = true;
+  diagramModalTargetObject = null;
+}
+
+$("#diagramDataInput")?.addEventListener("focus", () => {
+  diagramInputSnapshotted = false;
+});
+$("#diagramDataInput")?.addEventListener("input", (event) => {
+  const page = currentPage();
+  const obj = getActiveSvgDiagram(page);
+  if (!obj) return;
+  if (!diagramInputSnapshotted) {
+    snapshot();
+    diagramInputSnapshotted = true;
+  }
+  obj.rawText = event.target.value;
+  clearTimeout(diagramInputTimer);
+  diagramInputTimer = setTimeout(() => {
+    updateActiveSvgDiagramViewport(obj);
+    broadcastState();
+  }, 180);
+});
+$("#diagramDataInput")?.addEventListener("blur", () => {
+  diagramInputSnapshotted = false;
+});
+
+$("#diagramResetSampleBtn")?.addEventListener("click", () => {
+  const page = currentPage();
+  const obj = getActiveSvgDiagram(page);
+  if (!obj) return;
+  snapshot();
+  obj.rawText = window.PptSvgDiagramSamples?.getDefaultText?.(obj.diagramType) || "";
+  const dataInput = $("#diagramDataInput");
+  if (dataInput) dataInput.value = obj.rawText;
+  updateActiveSvgDiagramViewport(obj);
+  broadcastState();
+});
+
+$("#diagramExpandEditorBtn")?.addEventListener("click", () => {
+  const obj = getActiveSvgDiagram(currentPage());
+  if (obj) openDiagramEditorModal(obj);
+});
+
+$("#toggleQuadrantModeBtn")?.addEventListener("click", () => {
+  const page = currentPage();
+  if (page) toggleQuadrantMode(page);
+});
+
+function applyDiagramFontSize(nextVal) {
+  const obj = getActiveSvgDiagram(currentPage());
+  if (!obj) return;
+  const fs = clamp(10, Number(nextVal) || 13, 22);
+  if (!obj.diagramConfig) obj.diagramConfig = { fontSize: fs, colorTheme: "theme", customColor: "#2563eb" };
+  obj.diagramConfig.fontSize = fs;
+  const rangeEl = $("#diagramFontSizeRange");
+  const numEl = $("#diagramFontSizeInput");
+  if (rangeEl && document.activeElement !== rangeEl) rangeEl.value = String(fs);
+  if (numEl && document.activeElement !== numEl) numEl.value = String(fs);
+  updateActiveSvgDiagramViewport(obj);
+  broadcastState();
+}
+
+$("#diagramFontSizeRange")?.addEventListener("change", () => snapshot());
+$("#diagramFontSizeRange")?.addEventListener("input", (e) => applyDiagramFontSize(e.target.value));
+$("#diagramFontSizeInput")?.addEventListener("input", (e) => applyDiagramFontSize(e.target.value));
+
+document.querySelectorAll(".diagram-theme-swatch:not(.chart-theme-swatch)").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const obj = getActiveSvgDiagram(currentPage());
+    if (!obj) return;
+    snapshot();
+    if (!obj.diagramConfig) obj.diagramConfig = { fontSize: 13, colorTheme: "theme", customColor: "#2563eb" };
+    obj.diagramConfig.colorTheme = btn.dataset.diagramTheme || "theme";
+    document.querySelectorAll(".diagram-theme-swatch:not(.chart-theme-swatch)").forEach((b) => {
+      b.classList.toggle("is-active", b === btn);
+    });
+    updateActiveSvgDiagramViewport(obj);
+    broadcastState();
+  });
+});
+
+$("#diagramCustomColorInput")?.addEventListener("input", (e) => {
+  const obj = getActiveSvgDiagram(currentPage());
+  if (!obj) return;
+  if (!obj.diagramConfig) obj.diagramConfig = { fontSize: 13, colorTheme: "custom", customColor: "#2563eb" };
+  obj.diagramConfig.colorTheme = "custom";
+  obj.diagramConfig.customColor = e.target.value;
+  document.querySelectorAll(".diagram-theme-swatch:not(.chart-theme-swatch)").forEach((b) => b.classList.remove("is-active"));
+  updateActiveSvgDiagramViewport(obj);
+  broadcastState();
+});
+
+$("#diagramExportSvgBtn")?.addEventListener("click", () => {
+  const obj = getActiveSvgDiagram(currentPage());
+  if (!obj) return;
+  const res = getSvgDiagramRenderResult(obj);
+  const label = diagrams[obj.diagramType]?.name || obj.diagramType;
+  window.PptSvgDiagramEngine?.exportSvgFile?.(res.svg, `local-ppt-${label}`);
+});
+
+$("#diagramExportPngBtn")?.addEventListener("click", () => {
+  const obj = getActiveSvgDiagram(currentPage());
+  if (!obj) return;
+  const res = getSvgDiagramRenderResult(obj);
+  const label = diagrams[obj.diagramType]?.name || obj.diagramType;
+  exportSvgPngSafely(window.PptSvgDiagramEngine, res.svg, `local-ppt-${label}`);
+});
+
+let modalPreviewTimer = null;
+$("#diagramModalTextarea")?.addEventListener("input", () => {
+  clearTimeout(modalPreviewTimer);
+  modalPreviewTimer = setTimeout(() => {
+    const obj = diagramModalTargetObject;
+    const previewEl = $("#diagramModalPreview");
+    const textarea = $("#diagramModalTextarea");
+    if (!obj || !previewEl || !textarea) return;
+    previewEl.innerHTML = renderModalPreviewSvg(obj, textarea.value);
+  }, 160);
+});
+
+$("#diagramModalResetBtn")?.addEventListener("click", () => {
+  const obj = diagramModalTargetObject;
+  const textarea = $("#diagramModalTextarea");
+  const previewEl = $("#diagramModalPreview");
+  if (!obj || !textarea) return;
+  textarea.value = diagramModalMode === "report-chart"
+    ? (window.PptReportChartSamples?.getDefaultText?.(obj.chartType) || "")
+    : (window.PptSvgDiagramSamples?.getDefaultText?.(obj.diagramType) || "");
+  if (previewEl) previewEl.innerHTML = renderModalPreviewSvg(obj, textarea.value);
+});
+
+$("#diagramModalCancelBtn")?.addEventListener("click", closeDiagramEditorModal);
+$("#diagramModalApplyBtn")?.addEventListener("click", () => {
+  const obj = diagramModalTargetObject;
+  const textarea = $("#diagramModalTextarea");
+  if (obj && textarea) {
+    snapshot();
+    obj.rawText = textarea.value;
+    if (diagramModalMode === "report-chart") {
+      const sideInput = $("#chartDataInput");
+      if (sideInput) sideInput.value = obj.rawText;
+      updateActiveReportChartViewport(obj);
+    } else {
+      const sideInput = $("#diagramDataInput");
+      if (sideInput) sideInput.value = obj.rawText;
+      updateActiveSvgDiagramViewport(obj);
+    }
+    broadcastState();
+  }
+  closeDiagramEditorModal();
+});
+$("#diagramEditorModal")?.addEventListener("click", (e) => {
+  if (e.target === $("#diagramEditorModal")) closeDiagramEditorModal();
+});
+
+// ===== Report Chart Studio Controls =====
+let chartInputTimer = null;
+let chartInputSnapshotted = false;
+
+$("#chartQuickTypeSelect")?.addEventListener("change", (e) => {
+  const page = currentPage();
+  const nextVariant = e.target.value;
+  if (!page || !nextVariant) return;
+  snapshot();
+  if (charts[nextVariant]?.group) activeChartTab = charts[nextVariant].group;
+  changeChartVariantPreservingContent(page, nextVariant);
+  state.selectedIds.clear();
+  renderChartCategoryGrid();
+  render();
+});
+
+$("#toggleChartModeBtn")?.addEventListener("click", () => {
+  const page = currentPage();
+  if (page) toggleReportChartMode(page);
+});
+
+$("#chartDataInput")?.addEventListener("focus", () => { chartInputSnapshotted = false; });
+$("#chartDataInput")?.addEventListener("input", (event) => {
+  const obj = getActiveReportChart(currentPage());
+  if (!obj) return;
+  if (!chartInputSnapshotted) {
+    snapshot();
+    chartInputSnapshotted = true;
+  }
+  obj.rawText = event.target.value;
+  clearTimeout(chartInputTimer);
+  chartInputTimer = setTimeout(() => {
+    updateActiveReportChartViewport(obj);
+    broadcastState();
+  }, 180);
+});
+$("#chartDataInput")?.addEventListener("blur", () => { chartInputSnapshotted = false; });
+
+$("#chartResetSampleBtn")?.addEventListener("click", () => {
+  const obj = getActiveReportChart(currentPage());
+  if (!obj) return;
+  snapshot();
+  obj.rawText = window.PptReportChartSamples?.getDefaultText?.(obj.chartType) || "";
+  const input = $("#chartDataInput");
+  if (input) input.value = obj.rawText;
+  updateActiveReportChartViewport(obj);
+  broadcastState();
+});
+
+$("#chartExpandEditorBtn")?.addEventListener("click", () => {
+  const obj = getActiveReportChart(currentPage());
+  if (obj) openReportChartEditorModal(obj);
+});
+
+function applyReportChartFontSize(nextVal) {
+  const obj = getActiveReportChart(currentPage());
+  if (!obj) return;
+  const fs = clamp(10, Number(nextVal) || 13, 22);
+  if (!obj.chartConfig) obj.chartConfig = { fontSize: fs, colorTheme: "theme", customColor: "#2563eb" };
+  obj.chartConfig.fontSize = fs;
+  const rEl = $("#chartFontSizeRange");
+  const nEl = $("#chartFontSizeInput");
+  if (rEl && document.activeElement !== rEl) rEl.value = String(fs);
+  if (nEl && document.activeElement !== nEl) nEl.value = String(fs);
+  updateActiveReportChartViewport(obj);
+  broadcastState();
+}
+
+$("#chartFontSizeRange")?.addEventListener("change", () => snapshot());
+$("#chartFontSizeRange")?.addEventListener("input", (e) => applyReportChartFontSize(e.target.value));
+$("#chartFontSizeInput")?.addEventListener("input", (e) => applyReportChartFontSize(e.target.value));
+
+document.querySelectorAll(".chart-theme-swatch").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const obj = getActiveReportChart(currentPage());
+    if (!obj) return;
+    snapshot();
+    if (!obj.chartConfig) obj.chartConfig = { fontSize: 13, colorTheme: "theme", customColor: "#2563eb" };
+    obj.chartConfig.colorTheme = btn.dataset.chartTheme || "theme";
+    document.querySelectorAll(".chart-theme-swatch").forEach((b) => {
+      b.classList.toggle("is-active", b === btn);
+    });
+    updateActiveReportChartViewport(obj);
+    broadcastState();
+  });
+});
+
+$("#chartCustomColorInput")?.addEventListener("input", (e) => {
+  const obj = getActiveReportChart(currentPage());
+  if (!obj) return;
+  if (!obj.chartConfig) obj.chartConfig = { fontSize: 13, colorTheme: "custom", customColor: "#2563eb" };
+  obj.chartConfig.colorTheme = "custom";
+  obj.chartConfig.customColor = e.target.value;
+  document.querySelectorAll(".chart-theme-swatch").forEach((b) => b.classList.remove("is-active"));
+  updateActiveReportChartViewport(obj);
+  broadcastState();
+});
+
+$("#chartExportSvgBtn")?.addEventListener("click", () => {
+  const obj = getActiveReportChart(currentPage());
+  if (!obj) return;
+  const res = getReportChartRenderResult(obj);
+  const label = charts[obj.chartType]?.name || obj.chartType;
+  window.PptReportChartEngine?.exportSvgFile?.(res.svg, `local-ppt-${label}`);
+});
+
+$("#chartExportPngBtn")?.addEventListener("click", () => {
+  const obj = getActiveReportChart(currentPage());
+  if (!obj) return;
+  const res = getReportChartRenderResult(obj);
+  const label = charts[obj.chartType]?.name || obj.chartType;
+  exportSvgPngSafely(window.PptReportChartEngine, res.svg, `local-ppt-${label}`);
+});
 

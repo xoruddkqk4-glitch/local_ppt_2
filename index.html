@@ -7,7 +7,7 @@
   <title>Local PPT 2</title>
   <link rel="preconnect" href="https://cdn.jsdelivr.net">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
-  <link rel="stylesheet" href="style.css?v=20261228-presenttools2">
+  <link rel="stylesheet" href="style.css?v=20270102-fixall1">
 </head>
 
 <body data-design="bauhaus">
@@ -96,32 +96,44 @@
             <div id="catGrid_compare" class="layout-variant-grid" role="group" hidden></div>
           </div>
 
-          <!-- 4. 프로세스 & 비주얼 -->
+          <!-- 4. 다이어그램 -->
           <div class="template-category-block">
             <div class="layout-variant-header">
               <div class="layout-variant-heading">
-                <strong class="option-group-title">📁 프로세스 & 비주얼</strong>
+                <strong class="option-group-title">📁 다이어그램</strong>
               </div>
               <button id="catToggle_diagram" class="layout-variant-toggle" type="button" aria-expanded="false"
-                aria-controls="catGrid_diagram" aria-label="프로세스 & 비주얼 펼치기">
+                aria-controls="catGrid_diagram" aria-label="다이어그램 펼치기">
                 <span class="layout-toggle-chevron" aria-hidden="true"></span>
               </button>
             </div>
             <div id="catGrid_diagram" class="layout-variant-grid diagram-variant-grid" role="group" hidden></div>
           </div>
 
-          <!-- 5. 데이터 차트 & 테이블 -->
+          <!-- 5. 데이터차트 -->
           <div class="template-category-block">
             <div class="layout-variant-header">
               <div class="layout-variant-heading">
-                <strong class="option-group-title">📁 데이터 차트 & 테이블</strong>
+                <strong class="option-group-title">📁 데이터차트</strong>
               </div>
               <button id="catToggle_chart" class="layout-variant-toggle" type="button" aria-expanded="false"
-                aria-controls="catGrid_chart" aria-label="데이터 차트 & 테이블 펼치기">
+                aria-controls="catChartPanel" aria-label="데이터차트 펼치기">
                 <span class="layout-toggle-chevron" aria-hidden="true"></span>
               </button>
             </div>
-            <div id="catGrid_chart" class="layout-variant-grid chart-variant-grid" role="group" hidden></div>
+            <div id="catChartPanel" class="chart-panel-body" hidden>
+              <div id="chartCategoryTabs" class="chart-category-tabs" role="tablist" aria-label="데이터차트 질문 카테고리">
+                <button type="button" class="chart-category-tab-btn is-active" data-chart-tab="progress" role="tab"
+                  aria-selected="true">얼마나 했어 (8)</button>
+                <button type="button" class="chart-category-tab-btn" data-chart-tab="trend" role="tab"
+                  aria-selected="false">언제부터·누가 (8)</button>
+                <button type="button" class="chart-category-tab-btn" data-chart-tab="breakdown" role="tab"
+                  aria-selected="false">안을 쪼개 보면 (8)</button>
+                <button type="button" class="chart-category-tab-btn" data-chart-tab="basic" role="tab"
+                  aria-selected="false">기본 (5)</button>
+              </div>
+              <div id="catGrid_chart" class="layout-variant-grid chart-variant-grid" role="group"></div>
+            </div>
           </div>
 
           <!-- 6. 이미지 레이아웃 -->
@@ -228,15 +240,161 @@
           </div>
           <div style="display: flex; gap: 6px; margin-top: 6px;">
             <button id="equalRowHeightBtn" class="button" type="button"
-              style="flex: 1; padding: 5px 6px; font-size: 11px;" title="표의 행 높이를 균등하게 맞춤 (복수 행 선택 시 선택 행만 맞춤)">↕ 행높이 맞춤</button>
+              style="flex: 1; padding: 5px 6px; font-size: 11px;" title="표의 행 높이를 균등하게 맞춤 (복수 행 선택 시 선택 행만 맞춤)">↕ 행높이
+              맞춤</button>
             <button id="equalColWidthBtn" class="button" type="button"
-              style="flex: 1; padding: 5px 6px; font-size: 11px;" title="표의 열 너비를 균등하게 맞춤 (복수 열 선택 시 선택 열만 맞춤)">↔ 열너비 맞춤</button>
+              style="flex: 1; padding: 5px 6px; font-size: 11px;" title="표의 열 너비를 균등하게 맞춤 (복수 열 선택 시 선택 열만 맞춤)">↔ 열너비
+              맞춤</button>
           </div>
           <div style="display: flex; gap: 6px; margin-top: 6px;">
             <button id="resetCellStylesBtn" class="button" type="button"
               style="flex: 1; padding: 5px 6px; font-size: 11px;">🎨 선택 셀 서식 초기화</button>
             <button id="resetTableSizesBtn" class="button" type="button"
               style="flex: 1; padding: 5px 6px; font-size: 11px;">📐 균등 크기 초기화</button>
+          </div>
+        </div>
+
+        <div id="diagramStudioControls" class="diagram-studio-controls" hidden>
+          <div class="diagram-studio-header">
+            <strong>📊 다이어그램 데이터 &amp; 스타일</strong>
+            <span id="diagramStudioTypeBadge" class="diagram-studio-badge">플로차트</span>
+          </div>
+
+          <div id="diagramQuadrantModeRow" class="diagram-quadrant-mode-row" hidden>
+            <button id="toggleQuadrantModeBtn" class="button diagram-mode-toggle-btn" type="button">
+              기존 4분할 카드로 전환
+            </button>
+          </div>
+
+          <div id="diagramStudioSvgFields">
+            <div class="diagram-editor-label-row">
+              <label for="diagramDataInput">데이터 입력</label>
+              <div class="diagram-editor-mini-actions">
+                <button id="diagramResetSampleBtn" class="button diagram-mini-btn" type="button"
+                  title="기본 샘플 데이터로 복원">샘플 복원</button>
+                <button id="diagramExpandEditorBtn" class="button diagram-mini-btn" type="button" title="넓은 창에서 편집">확대
+                  편집</button>
+              </div>
+            </div>
+            <textarea id="diagramDataInput" rows="7" spellcheck="false" placeholder="다이어그램 데이터를 입력하세요."></textarea>
+            <p id="diagramSyntaxHint" class="guide diagram-syntax-hint"></p>
+
+            <div class="diagram-style-group">
+              <div class="diagram-style-row">
+                <span class="diagram-style-label">글자 크기</span>
+                <input id="diagramFontSizeRange" type="range" min="10" max="22" step="1" value="13"
+                  aria-label="다이어그램 글자 크기 슬라이더">
+                <div class="diagram-font-num-wrap">
+                  <input id="diagramFontSizeInput" type="number" min="10" max="22" step="1" value="13"
+                    aria-label="다이어그램 글자 크기">
+                  <span>px</span>
+                </div>
+              </div>
+
+              <div class="diagram-style-col">
+                <span class="diagram-style-label">단색 계열 테마</span>
+                <div class="diagram-theme-swatches" role="group" aria-label="다이어그램 단색 계열 테마 선택">
+                  <button type="button" class="diagram-theme-swatch is-active" data-diagram-theme="theme"
+                    title="슬라이드 테마 연동">테마</button>
+                  <button type="button" class="diagram-theme-swatch" data-diagram-theme="blue"
+                    style="--swatch-color:#2563eb;" title="블루"></button>
+                  <button type="button" class="diagram-theme-swatch" data-diagram-theme="slate"
+                    style="--swatch-color:#334155;" title="슬레이트"></button>
+                  <button type="button" class="diagram-theme-swatch" data-diagram-theme="emerald"
+                    style="--swatch-color:#059669;" title="에메랄드"></button>
+                  <button type="button" class="diagram-theme-swatch" data-diagram-theme="indigo"
+                    style="--swatch-color:#4f46e5;" title="인디고"></button>
+                  <button type="button" class="diagram-theme-swatch" data-diagram-theme="amber"
+                    style="--swatch-color:#d97706;" title="앰버"></button>
+                  <button type="button" class="diagram-theme-swatch" data-diagram-theme="rose"
+                    style="--swatch-color:#e11d48;" title="로즈"></button>
+                  <button type="button" class="diagram-theme-swatch" data-diagram-theme="teal"
+                    style="--swatch-color:#0d9488;" title="틸"></button>
+                  <input id="diagramCustomColorInput" type="color" value="#2563eb" title="직접 기준색 선택"
+                    aria-label="직접 기준색 선택">
+                </div>
+              </div>
+            </div>
+
+            <div class="diagram-export-row">
+              <button id="diagramExportSvgBtn" class="button diagram-export-btn" type="button">📄 SVG 저장</button>
+              <button id="diagramExportPngBtn" class="button button-blue diagram-export-btn" type="button">🖼️ PNG
+                저장</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="chartStudioControls" class="diagram-studio-controls" hidden>
+          <div class="diagram-studio-header">
+            <strong>📈 보고용 차트 데이터 &amp; 스타일</strong>
+            <span id="chartStudioTypeBadge" class="diagram-studio-badge">반원 게이지</span>
+          </div>
+
+          <div id="chartLegacyModeRow" class="diagram-quadrant-mode-row" hidden>
+            <button id="toggleChartModeBtn" class="button diagram-mode-toggle-btn" type="button">
+              ↩ 간편 수치 모드로 전환
+            </button>
+          </div>
+
+          <div id="chartStudioSvgFields">
+            <label class="chart-quick-select-label">
+              그래프 유형 빠른 전환
+              <select id="chartQuickTypeSelect" class="chart-quick-type-select" aria-label="보고용 그래프 유형 선택"></select>
+            </label>
+            <div class="diagram-editor-label-row" style="margin-top:6px;">
+              <label for="chartDataInput">수치 메모 / 데이터</label>
+              <div class="diagram-editor-mini-actions">
+                <button id="chartResetSampleBtn" class="button diagram-mini-btn" type="button" title="기본 샘플 데이터로 복원">샘플
+                  복원</button>
+                <button id="chartExpandEditorBtn" class="button diagram-mini-btn" type="button" title="넓은 창에서 편집">확대
+                  편집</button>
+              </div>
+            </div>
+            <textarea id="chartDataInput" rows="7" spellcheck="false" placeholder="제목/부제/단위와 수치를 입력하세요."></textarea>
+            <p id="chartSyntaxHint" class="guide diagram-syntax-hint"></p>
+
+            <div class="diagram-style-group">
+              <div class="diagram-style-row">
+                <span class="diagram-style-label">글자 크기</span>
+                <input id="chartFontSizeRange" type="range" min="10" max="22" step="1" value="13"
+                  aria-label="차트 글자 크기 슬라이더">
+                <div class="diagram-font-num-wrap">
+                  <input id="chartFontSizeInput" type="number" min="10" max="22" step="1" value="13"
+                    aria-label="차트 글자 크기">
+                  <span>px</span>
+                </div>
+              </div>
+
+              <div class="diagram-style-col">
+                <span class="diagram-style-label">단색 계열 테마</span>
+                <div class="diagram-theme-swatches" role="group" aria-label="차트 단색 계열 테마 선택">
+                  <button type="button" class="diagram-theme-swatch chart-theme-swatch is-active"
+                    data-chart-theme="theme" title="슬라이드 테마 연동">테마</button>
+                  <button type="button" class="diagram-theme-swatch chart-theme-swatch" data-chart-theme="blue"
+                    style="--swatch-color:#2563eb;" title="블루"></button>
+                  <button type="button" class="diagram-theme-swatch chart-theme-swatch" data-chart-theme="slate"
+                    style="--swatch-color:#334155;" title="슬레이트"></button>
+                  <button type="button" class="diagram-theme-swatch chart-theme-swatch" data-chart-theme="emerald"
+                    style="--swatch-color:#059669;" title="에메랄드"></button>
+                  <button type="button" class="diagram-theme-swatch chart-theme-swatch" data-chart-theme="indigo"
+                    style="--swatch-color:#4f46e5;" title="인디고"></button>
+                  <button type="button" class="diagram-theme-swatch chart-theme-swatch" data-chart-theme="amber"
+                    style="--swatch-color:#d97706;" title="앰버"></button>
+                  <button type="button" class="diagram-theme-swatch chart-theme-swatch" data-chart-theme="rose"
+                    style="--swatch-color:#e11d48;" title="로즈"></button>
+                  <button type="button" class="diagram-theme-swatch chart-theme-swatch" data-chart-theme="teal"
+                    style="--swatch-color:#0d9488;" title="틸"></button>
+                  <input id="chartCustomColorInput" type="color" value="#2563eb" title="직접 기준색 선택"
+                    aria-label="차트 직접 기준색 선택">
+                </div>
+              </div>
+            </div>
+
+            <div class="diagram-export-row">
+              <button id="chartExportSvgBtn" class="button diagram-export-btn" type="button">📄 SVG 저장</button>
+              <button id="chartExportPngBtn" class="button button-blue diagram-export-btn" type="button">🖼️ PNG
+                저장</button>
+            </div>
           </div>
         </div>
       </section>
@@ -428,6 +586,11 @@
             <li><kbd
                 style="padding:1px 4px; background:#fff; border:1px solid #cbd5e1; border-radius:3px; font-weight:850;">Ctrl+Z</kbd>:
               실행 취소 (되돌리기)</li>
+            <li><kbd
+                style="padding:1px 4px; background:#fff; border:1px solid #cbd5e1; border-radius:3px; font-weight:850;">Ctrl+Y</kbd>
+              / <kbd
+                style="padding:1px 4px; background:#fff; border:1px solid #cbd5e1; border-radius:3px; font-weight:850;">Ctrl+Shift+Z</kbd>:
+              다시 실행 (되돌린 작업 복구)</li>
             <li><kbd
                 style="padding:1px 4px; background:#fff; border:1px solid #cbd5e1; border-radius:3px; font-weight:850;">M</kbd>:
               카드 2개 이상 선택 시 이웃 카드 병합</li>
@@ -637,11 +800,11 @@
               <button id="toolbarUnmergeCellsBtn" class="text-tool-button" type="button" title="병합된 셀을 병합 이전 상태로 되돌리기"
                 style="font-size:10.5px; padding:2px 6px;" disabled>↩️ 병합 해제</button>
               <button id="toolbarEqualRowHeightBtn" class="text-tool-button" type="button"
-                title="표의 행 높이를 균등하게 맞춤 (복수 행 선택 시 선택 행만 맞춤)"
-                style="font-size:10.5px; padding:2px 6px;">↕ 행높이 맞춤</button>
+                title="표의 행 높이를 균등하게 맞춤 (복수 행 선택 시 선택 행만 맞춤)" style="font-size:10.5px; padding:2px 6px;">↕ 행높이
+                맞춤</button>
               <button id="toolbarEqualColWidthBtn" class="text-tool-button" type="button"
-                title="표의 열 너비를 균등하게 맞춤 (복수 열 선택 시 선택 열만 맞춤)"
-                style="font-size:10.5px; padding:2px 6px;">↔ 열너비 맞춤</button>
+                title="표의 열 너비를 균등하게 맞춤 (복수 열 선택 시 선택 열만 맞춤)" style="font-size:10.5px; padding:2px 6px;">↔ 열너비
+                맞춤</button>
             </div>
             <button id="closeTextToolbarButton" class="text-tool-button" type="button" aria-label="개체 서식 닫기">×</button>
           </div>
@@ -712,6 +875,10 @@
             title="선택 개체 또는 슬라이드 잘라내기 (Ctrl+X)">✂️ 잘라내기</button>
           <button id="stagePasteBtn" class="button floating-action-btn" type="button"
             title="복사한 개체 또는 슬라이드 붙여넣기 (Ctrl+V)">📥 붙여넣기</button>
+          <button id="undoButton" class="button floating-action-btn" type="button" title="실행 취소 (Ctrl+Z)" disabled>↩️ 실행
+            취소</button>
+          <button id="redoButton" class="button floating-action-btn" type="button" title="다시 실행 (Ctrl+Y / Ctrl+Shift+Z)"
+            disabled>↪️ 다시 실행</button>
         </div>
       </div>
     </section>
@@ -1462,14 +1629,45 @@
       </div>
     </div>
   </section>
+  <!-- Diagram Data Expanded Editor Modal -->
+  <section id="diagramEditorModal" class="ai-intake" hidden role="dialog" aria-modal="true"
+    aria-labelledby="diagramEditorModalTitle">
+    <div class="ai-intake-card diagram-editor-modal-card">
+      <div class="ai-intake-heading">
+        <p class="ai-eyebrow">LOCAL PPT · SVG DIAGRAM STUDIO</p>
+        <h2 id="diagramEditorModalTitle" style="margin: 4px 0 6px; font-size: 20px;">📊 다이어그램 데이터 편집</h2>
+        <p id="diagramEditorModalHint" style="margin: 0; font-size: 12.5px; color: #475569;"></p>
+      </div>
+      <div class="diagram-modal-body">
+        <textarea id="diagramModalTextarea" rows="12" spellcheck="false"
+          style="width:100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Malgun Gothic', monospace; font-size:13px; padding:12px; border:1.5px solid #cbd5e1; border-radius:6px; box-sizing:border-box; line-height:1.6; resize:vertical; background:#fafafa;"></textarea>
+        <div class="diagram-modal-preview" id="diagramModalPreview" aria-label="다이어그램 실시간 미리보기"></div>
+      </div>
+      <div class="modal-actions-row"
+        style="display: flex; gap: 8px; justify-content: space-between; margin-top: 12px; flex-wrap: wrap;">
+        <button id="diagramModalResetBtn" class="button" type="button">샘플 데이터로 복원</button>
+        <div style="display:flex; gap:8px;">
+          <button id="diagramModalCancelBtn" class="button" type="button">취소</button>
+          <button id="diagramModalApplyBtn" class="button button-dark" type="button"
+            style="padding: 8px 20px; font-weight: 900;">✨ 적용하기</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <script src="templates/schema.js?v=20261122-savefix1"></script>
   <script src="designs/options.js?v=20261122-savefix1"></script>
   <script src="layouts/options.js?v=20261122-savefix1"></script>
-  <script src="diagrams/options.js?v=20261122-savefix1"></script>
-  <script src="charts/options.js?v=20261122-savefix1"></script>
-  <script src="app.js?v=20261228-presenttools2"></script>
+  <script src="diagrams/options.js?v=20270102-svgdiag1"></script>
+  <script src="diagrams/svg-samples.js?v=20270102-svgdiag1"></script>
+  <script src="diagrams/svg-engine.js?v=20270102-fixall1"></script>
+  <script src="charts/options.js?v=20270102-rchart1"></script>
+  <script src="charts/svg-chart-samples.js?v=20270102-fixall1"></script>
+  <script src="charts/svg-chart-engine.js?v=20270102-fixall1"></script>
+  <script src="html-safety.js?v=20270102-safety1"></script>
+  <script src="app.js?v=20270102-fixall1"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="ai-intake.js?v=20261122-savefix1"></script>
+  <script src="ai-intake.js?v=20270102-fixall1"></script>
 </body>
 
 </html>

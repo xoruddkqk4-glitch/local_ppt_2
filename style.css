@@ -310,6 +310,8 @@ kbd { border:1px solid currentColor; padding:1px 3px; font-size:10px; }
 .mindmap-thumb svg { width:100% !important; height:100% !important; display:block !important; }
 .quadrant-thumb { display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1fr 1fr; gap:3px; padding:9%; }
 .quadrant-thumb > span { position:static; min-width:0; min-height:0; background:#dce7ff; }
+.svg-diagram-thumb { position:relative !important; width:100% !important; height:100% !important; display:flex !important; align-items:center !important; justify-content:center !important; padding:3px !important; background:#ffffff; }
+.svg-diagram-thumb svg { width:100% !important; height:100% !important; display:block !important; }
 .vs-thumb { display:flex; align-items:center; justify-content:center; gap:7%; }
 .vs-thumb > span { position:static; width:27%; aspect-ratio:1; border-radius:50%; background:#dce7ff; }
 .vs-thumb b { font-size:10px; color:var(--ink); }
@@ -1487,7 +1489,7 @@ body.is-present-mode .table-grid-resizers,
   text-align: center !important;
 }
 
-/* 프로세스 & 비주얼 템플릿 개체 텍스트 기본 가운데 정렬 */
+/* 다이어그램 템플릿 개체 텍스트 기본 가운데 정렬 */
 .diagram-node .canvas-text,
 .process-step .canvas-text,
 .timeline-node .canvas-text,
@@ -6322,4 +6324,541 @@ body.is-present-mode .presentation-stage .bgm-present-control {
 .present-text-input::placeholder {
   color: currentColor;
   opacity: 0.45;
+}
+
+/* ===== SVG Diagram Visualizer & Studio Controls ===== */
+.svg-diagram-object {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  overflow: hidden;
+  box-sizing: border-box !important;
+  display: flex;
+  flex-direction: column;
+}
+.svg-diagram-viewport {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: #ffffff;
+}
+.svg-diagram-viewport svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.svg-diagram-quickbar {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  z-index: 6;
+  opacity: 0.25;
+  transition: opacity 0.16s ease;
+}
+.svg-diagram-object:hover .svg-diagram-quickbar,
+.canvas-object.is-selected .svg-diagram-quickbar,
+.svg-diagram-quickbar:focus-within {
+  opacity: 1;
+}
+.svg-diagram-quick-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 3px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+  line-height: 1.2;
+}
+.svg-diagram-quick-btn:hover {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+}
+.presentation-stage.is-fullscreen .svg-diagram-quickbar,
+#presentationStage.is-fullscreen .svg-diagram-quickbar,
+body.is-fullscreen .svg-diagram-quickbar,
+body.is-present-mode .svg-diagram-quickbar,
+.presentation-stage.is-anim-mode .svg-diagram-quickbar {
+  display: none !important;
+}
+.presentation-stage.is-fullscreen .svg-diagram-object,
+body.is-fullscreen .svg-diagram-object,
+body.is-present-mode .svg-diagram-object {
+  border: 0 !important;
+  border-radius: 0 !important;
+}
+
+.diagram-studio-controls {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.diagram-studio-controls[hidden] {
+  display: none !important;
+}
+.diagram-studio-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.diagram-studio-header strong {
+  font-size: 11.5px;
+  color: #0f172a;
+}
+.diagram-studio-badge {
+  font-size: 10px;
+  font-weight: 800;
+  color: #1d4ed8;
+  background: #dbeafe;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.diagram-quadrant-mode-row {
+  display: flex;
+}
+.diagram-quadrant-mode-row[hidden] {
+  display: none !important;
+}
+.diagram-mode-toggle-btn {
+  width: 100%;
+  font-size: 11px !important;
+  font-weight: 800 !important;
+  padding: 5px 8px !important;
+  background: #eef2ff !important;
+  color: #3730a3 !important;
+  border-color: #a5b4fc !important;
+}
+.diagram-editor-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.diagram-editor-label-row label {
+  font-size: 11px;
+  font-weight: 800;
+  color: #334155;
+}
+.diagram-editor-mini-actions {
+  display: inline-flex;
+  gap: 4px;
+}
+.diagram-mini-btn {
+  font-size: 10px !important;
+  padding: 2px 6px !important;
+  font-weight: 700 !important;
+}
+#diagramDataInput {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Malgun Gothic', monospace;
+  font-size: 11px;
+  line-height: 1.48;
+  padding: 7px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #0f172a;
+  resize: vertical;
+  min-height: 110px;
+}
+#diagramDataInput:focus {
+  outline: 2px solid #93c5fd;
+  border-color: #2563eb;
+}
+.diagram-syntax-hint {
+  margin: 4px 0 0 !important;
+  font-size: 10.5px !important;
+  line-height: 1.38 !important;
+  color: #475569 !important;
+}
+.diagram-style-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #e2e8f0;
+  margin-top: 6px;
+}
+.diagram-style-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.diagram-style-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.diagram-style-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: #334155;
+  white-space: nowrap;
+}
+#diagramFontSizeRange {
+  flex: 1;
+  min-width: 0;
+  accent-color: #2563eb;
+}
+.diagram-font-num-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #475569;
+}
+#diagramFontSizeInput {
+  width: 40px;
+  padding: 2px 4px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  text-align: center;
+}
+.diagram-theme-swatches {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.diagram-theme-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px #cbd5e1;
+  background: var(--swatch-color, #2563eb);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.diagram-theme-swatch[data-diagram-theme="theme"] {
+  width: auto;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 800;
+  background: #ffffff;
+  color: #0f172a;
+}
+.diagram-theme-swatch:hover {
+  transform: scale(1.08);
+}
+.diagram-theme-swatch.is-active {
+  box-shadow: 0 0 0 2px #0f172a;
+  transform: scale(1.06);
+}
+#diagramCustomColorInput {
+  width: 24px;
+  height: 24px;
+  padding: 1px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #ffffff;
+  cursor: pointer;
+}
+.diagram-export-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+.diagram-export-btn {
+  padding: 6px 8px !important;
+  font-size: 11px !important;
+  font-weight: 800 !important;
+}
+.diagram-editor-modal-card {
+  max-width: 960px !important;
+  width: 94vw !important;
+}
+.diagram-modal-body {
+  display: grid;
+  grid-template-columns: minmax(260px, 0.9fr) minmax(300px, 1.3fr);
+  gap: 14px;
+  margin-top: 12px;
+  align-items: stretch;
+}
+.diagram-modal-preview {
+  border: 1.5px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  min-height: 280px;
+  max-height: 440px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 6px;
+}
+.diagram-modal-preview svg {
+  width: 100%;
+  height: 100%;
+  max-height: 420px;
+  display: block;
+}
+@media (max-width: 760px) {
+  .diagram-modal-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ===== 24 Report Charts & 3-Question Tabs ===== */
+.chart-panel-body[hidden] {
+  display: none !important;
+}
+.chart-category-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.chart-category-tab-btn {
+  padding: 5px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: center;
+  transition: all 0.14s ease;
+}
+.chart-category-tab-btn:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+.chart-category-tab-btn.is-active {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #ffffff;
+}
+.chart-quick-select-label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #334155;
+}
+.chart-quick-type-select {
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #ffffff;
+  color: #0f172a;
+}
+#chartDataInput {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Malgun Gothic', monospace;
+  font-size: 11px;
+  line-height: 1.48;
+  padding: 7px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #0f172a;
+  resize: vertical;
+  min-height: 112px;
+}
+#chartDataInput:focus {
+  outline: 2px solid #93c5fd;
+  border-color: #2563eb;
+}
+.chart-theme-swatch[data-chart-theme="theme"] {
+  width: auto;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 800;
+  background: #ffffff;
+  color: #0f172a;
+}
+#chartCustomColorInput {
+  width: 24px;
+  height: 24px;
+  padding: 1px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #ffffff;
+  cursor: pointer;
+}
+.report-chart-object {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  overflow: hidden;
+  box-sizing: border-box !important;
+  display: flex;
+  flex-direction: column;
+}
+.report-chart-viewport {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: #ffffff;
+}
+.report-chart-viewport svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.report-chart-object:hover .svg-diagram-quickbar,
+.canvas-object.is-selected .report-chart-object .svg-diagram-quickbar {
+  opacity: 1;
+}
+.presentation-stage.is-fullscreen .report-chart-object,
+body.is-fullscreen .report-chart-object,
+body.is-present-mode .report-chart-object {
+  border: 0 !important;
+  border-radius: 0 !important;
+}
+.chart-svg-thumb {
+  position: relative !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 2px !important;
+  background: #ffffff !important;
+}
+.chart-svg-thumb svg {
+  width: 100% !important;
+  height: 100% !important;
+  display: block !important;
+}
+
+
+/* ===== HTML 카드 스크립트 실행 확인 대화상자 & 차단 배지 (html-safety.js) ===== */
+.lppt-trust-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.55);
+}
+.lppt-trust-dialog {
+  width: min(480px, 100%);
+  padding: 24px 24px 20px;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
+  font-family: "Pretendard", system-ui, sans-serif;
+}
+.lppt-trust-dialog h2 {
+  margin: 0 0 10px;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+.lppt-trust-dialog p {
+  margin: 0 0 10px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #334155;
+}
+.lppt-trust-dialog .lppt-trust-file {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  font-size: 12px;
+  color: #475569;
+  word-break: break-all;
+}
+.lppt-trust-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.lppt-trust-btn {
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.lppt-trust-btn.is-primary {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+  color: #ffffff;
+}
+.lppt-trust-btn:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
+}
+.html-card-object.is-script-blocked {
+  position: relative;
+}
+.html-script-blocked-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 5;
+  padding: 4px 8px;
+  border: 1px solid #f59e0b;
+  border-radius: 999px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+}
+body.is-fullscreen .html-script-blocked-badge,
+body.is-present-mode .html-script-blocked-badge {
+  display: none;
+}
+
+/* 실행 취소 / 다시 실행 플로팅 버튼 비활성 상태 */
+.stage-floating-actions .floating-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

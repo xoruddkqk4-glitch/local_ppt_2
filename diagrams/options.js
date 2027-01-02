@@ -9,6 +9,13 @@ window.PptDiagrams = {
   venn: { name: "벤 다이어그램", description: "겹치는 원으로 항목 사이의 공통 영역을 표현합니다." },
   target: { name: "과녁·동심원", description: "중심에 가까워지는 목표와 우선순위를 표현합니다." },
   connectedCircles: { name: "연결된 원형", description: "중앙 주제와 주변 항목의 관계를 표현합니다." },
-  quadrant: { name: "사분면", description: "네 영역으로 정보를 비교하고 분류합니다." },
-  vs: { name: "VS", description: "두 대상을 좌우로 배치해 비교합니다." }
+  quadrant: { name: "사분면 · 2×2 매트릭스", description: "긴급도·중요도 4사분면(아이젠하워)과 4분할 카드를 지원합니다." },
+  vs: { name: "VS", description: "두 대상을 좌우로 배치해 비교합니다." },
+  flowchart: { name: "플로차트", description: "시작·작업·판단(예/아니오) 도형으로 업무 절차를 표현합니다." },
+  mindmapSvg: { name: "마인드맵 (SVG)", description: "중앙 주제에서 큰 갈래 4~6개와 세부 항목을 방사형 SVG로 그립니다." },
+  swimlane: { name: "스윔레인", description: "담당자·부서별 가로 레인에 단계와 진행 화살표를 배치합니다." },
+  gantt: { name: "간트 차트", description: "주 단위 일정 막대와 오늘 날짜 세로 점선으로 일정을 시각화합니다." },
+  fishbone: { name: "피시본 (이시카와)", description: "우측 문제 머리와 등뼈·대원인·세부원인 뼈대로 원인을 분석합니다." },
+  treemap: { name: "트리맵", description: "비중에 비례한 사각형 면적과 단색 농도로 항목별 비율(%)을 표현합니다." },
+  sankey: { name: "생키 다이어그램", description: "유입·유출 흐름을 금액 비례 띠 굵기와 노드별 금액으로 시각화합니다." }
 };

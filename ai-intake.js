@@ -770,11 +770,11 @@
       slide.template = "object";
       slide.category = "layout";
       slide.variant = variantKey;
-    } else if (["process", "timeline", "pyramid", "cycle", "chain", "ribbonArrow", "funnel", "venn", "target", "connectedCircles", "quadrant", "vs"].includes(variantKey)) {
+    } else if (["process", "timeline", "pyramid", "cycle", "chain", "ribbonArrow", "funnel", "venn", "target", "connectedCircles", "quadrant", "vs", "flowchart", "mindmapSvg", "swimlane", "gantt", "fishbone", "treemap", "sankey"].includes(variantKey)) {
       slide.template = "object";
       slide.category = "diagram";
       slide.variant = variantKey;
-    } else if (["column", "bar", "line", "area", "pie"].includes(variantKey)) {
+    } else if (["column", "bar", "line", "area", "pie", "donut", "semiGauge", "bulletChart", "concentricRings", "stepChart", "milestoneBar", "batteryChart", "waffleChart", "thermometerChart", "divergingBar", "groupedBar", "slopeChart", "dumbbellChart", "scatterPlot", "funnelChart", "stacked100Bar", "smallMultiples", "butterflyChart", "pictogramChart", "paretoChart", "histogramChart", "waterfallChart"].includes(variantKey)) {
       slide.template = "object";
       slide.category = "chart";
       slide.variant = variantKey;
@@ -816,7 +816,7 @@
                   <option value="summaryTop" ${currentKey === 'summaryTop' ? 'selected' : ''}>위쪽 요약</option>
                   <option value="summaryBottom" ${currentKey === 'summaryBottom' ? 'selected' : ''}>아래쪽 요약</option>
                 </optgroup>
-                <optgroup label="📁 프로세스 & 비주얼">
+                <optgroup label="📁 다이어그램">
                   <option value="process" ${currentKey === 'process' ? 'selected' : ''}>프로세스 흐름</option>
                   <option value="timeline" ${currentKey === 'timeline' ? 'selected' : ''}>타임라인</option>
                   <option value="pyramid" ${currentKey === 'pyramid' ? 'selected' : ''}>피라미드</option>
@@ -827,17 +827,52 @@
                   <option value="venn" ${currentKey === 'venn' ? 'selected' : ''}>벤 다이어그램</option>
                   <option value="target" ${currentKey === 'target' ? 'selected' : ''}>과녁 목표</option>
                   <option value="connectedCircles" ${currentKey === 'connectedCircles' ? 'selected' : ''}>연결된 위성</option>
-                  <option value="quadrant" ${currentKey === 'quadrant' ? 'selected' : ''}>2x2 사분면</option>
+                  <option value="quadrant" ${currentKey === 'quadrant' ? 'selected' : ''}>사분면 · 2×2 매트릭스</option>
                   <option value="vs" ${currentKey === 'vs' ? 'selected' : ''}>VS 대조</option>
+                  <option value="flowchart" ${currentKey === 'flowchart' ? 'selected' : ''}>플로차트</option>
+                  <option value="mindmapSvg" ${currentKey === 'mindmapSvg' ? 'selected' : ''}>마인드맵 (SVG)</option>
+                  <option value="swimlane" ${currentKey === 'swimlane' ? 'selected' : ''}>스윔레인</option>
+                  <option value="gantt" ${currentKey === 'gantt' ? 'selected' : ''}>간트 차트</option>
+                  <option value="fishbone" ${currentKey === 'fishbone' ? 'selected' : ''}>피시본 (이시카와)</option>
+                  <option value="treemap" ${currentKey === 'treemap' ? 'selected' : ''}>트리맵</option>
+                  <option value="sankey" ${currentKey === 'sankey' ? 'selected' : ''}>생키 다이어그램</option>
                 </optgroup>
-                <optgroup label="📁 데이터 차트 & 테이블">
+                <optgroup label="📁 데이터차트 (기본)">
                   <option value="table" ${currentKey === 'table' ? 'selected' : ''}>기본 데이터 테이블</option>
                   <option value="tableStats" ${currentKey === 'tableStats' ? 'selected' : ''}>테이블 & 요약 지표</option>
                   <option value="column" ${currentKey === 'column' ? 'selected' : ''}>세로 막대 차트</option>
                   <option value="bar" ${currentKey === 'bar' ? 'selected' : ''}>가로 막대 차트</option>
-                  <option value="line" ${currentKey === 'line' ? 'selected' : ''}>꺾은선 차트</option>
-                  <option value="area" ${currentKey === 'area' ? 'selected' : ''}>영역 차트</option>
-                  <option value="pie" ${currentKey === 'pie' ? 'selected' : ''}>원형 차트</option>
+                  <option value="pie" ${currentKey === 'pie' ? 'selected' : ''}>파이 차트</option>
+                </optgroup>
+                <optgroup label="🎯 얼마나 했어 (목표·진행)">
+                  <option value="semiGauge" ${currentKey === 'semiGauge' ? 'selected' : ''}>반원 게이지</option>
+                  <option value="bulletChart" ${currentKey === 'bulletChart' ? 'selected' : ''}>불릿 차트</option>
+                  <option value="concentricRings" ${currentKey === 'concentricRings' ? 'selected' : ''}>겹친 링</option>
+                  <option value="stepChart" ${currentKey === 'stepChart' ? 'selected' : ''}>계단 그림</option>
+                  <option value="milestoneBar" ${currentKey === 'milestoneBar' ? 'selected' : ''}>이정표 막대</option>
+                  <option value="batteryChart" ${currentKey === 'batteryChart' ? 'selected' : ''}>배터리</option>
+                  <option value="waffleChart" ${currentKey === 'waffleChart' ? 'selected' : ''}>와플 차트</option>
+                  <option value="thermometerChart" ${currentKey === 'thermometerChart' ? 'selected' : ''}>온도계</option>
+                </optgroup>
+                <optgroup label="📈 언제부터·누가 (추이·비교)">
+                  <option value="line" ${currentKey === 'line' ? 'selected' : ''}>꺾은선 그래프</option>
+                  <option value="area" ${currentKey === 'area' ? 'selected' : ''}>영역 그래프</option>
+                  <option value="divergingBar" ${currentKey === 'divergingBar' ? 'selected' : ''}>편차 막대</option>
+                  <option value="groupedBar" ${currentKey === 'groupedBar' ? 'selected' : ''}>묶은 막대</option>
+                  <option value="slopeChart" ${currentKey === 'slopeChart' ? 'selected' : ''}>기울기 그래프</option>
+                  <option value="dumbbellChart" ${currentKey === 'dumbbellChart' ? 'selected' : ''}>덤벨 차트</option>
+                  <option value="scatterPlot" ${currentKey === 'scatterPlot' ? 'selected' : ''}>산점도</option>
+                  <option value="funnelChart" ${currentKey === 'funnelChart' ? 'selected' : ''}>깔때기 차트</option>
+                </optgroup>
+                <optgroup label="🧩 안을 쪼개 보면 (비중·원인)">
+                  <option value="donut" ${currentKey === 'donut' ? 'selected' : ''}>도넛 차트</option>
+                  <option value="stacked100Bar" ${currentKey === 'stacked100Bar' ? 'selected' : ''}>100% 누적 막대</option>
+                  <option value="smallMultiples" ${currentKey === 'smallMultiples' ? 'selected' : ''}>스몰 멀티플</option>
+                  <option value="butterflyChart" ${currentKey === 'butterflyChart' ? 'selected' : ''}>나비 차트</option>
+                  <option value="pictogramChart" ${currentKey === 'pictogramChart' ? 'selected' : ''}>픽토그램</option>
+                  <option value="paretoChart" ${currentKey === 'paretoChart' ? 'selected' : ''}>파레토 차트</option>
+                  <option value="histogramChart" ${currentKey === 'histogramChart' ? 'selected' : ''}>히스토그램</option>
+                  <option value="waterfallChart" ${currentKey === 'waterfallChart' ? 'selected' : ''}>폭포 차트</option>
                 </optgroup>
               </select>
             </div>
@@ -901,9 +936,9 @@
       const content = await sourceContent();
       if (!content) throw new Error("프레젠테이션으로 만들 텍스트 또는 파일을 입력하세요.");
       if (content.length > 120000) throw new Error("입력 내용이 너무 깁니다. 120,000자 이하의 파일 또는 텍스트를 사용하세요.");
-      if (window.location.protocol === "file:") throw new Error("AI 기능을 사용하려면 터미널에서 node server.js를 실행한 뒤 http://127.0.0.1:8765으로 접속하세요.");
+      if (window.location.protocol === "file:") throw new Error("AI 기능을 사용하려면 start-local-ppt.cmd(또는 터미널에서 node server.js)로 로컬 서버를 실행한 뒤 안내된 http://127.0.0.1 주소로 접속하세요.");
       setStatus("AI가 슬라이드 구조를 만들고 있습니다…"); startAiProgress();
-      const response = await fetch("/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider, model, apiKey, sourceType, content, slideCount }) });
+      const response = await fetch("/api/generate", { method: "POST", headers: { "Content-Type": "application/json", "X-Local-Ppt-Client": "1" }, body: JSON.stringify({ provider, model, apiKey, sourceType, content, slideCount }) });
       stopProgressTimer(); setProgress(93, "AI 응답 확인 중");
       const result = await response.json().catch(() => ({})); if (!response.ok) throw new Error(result.error || "AI 요청에 실패했습니다.");
       setProgress(98, "생성 완료 준비 중");
@@ -915,7 +950,7 @@
     } catch (error) {
       pendingAiPresentation = null;
       const message = /failed to fetch|networkerror/i.test(String(error?.message || ""))
-        ? "로컬 AI 서버에 연결할 수 없습니다. 터미널에서 node server.js를 실행한 뒤 http://127.0.0.1:8765으로 접속하세요."
+        ? "로컬 AI 서버에 연결할 수 없습니다. start-local-ppt.cmd(또는 터미널에서 node server.js)로 서버를 다시 실행한 뒤 이 페이지를 새로 고침하세요."
         : error.message || "AI PPT를 만들지 못했습니다.";
       setStatus(message, true);
     }

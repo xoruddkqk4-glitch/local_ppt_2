@@ -5,7 +5,38 @@ const os = require("os");
 const { spawn } = require("child_process");
 const root = __dirname, port = Number(process.env.PORT) || 8765;
 let activePort = port;
-const mime = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".mp3": "audio/mpeg" };
+const mime = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".mp3": "audio/mpeg",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2"
+};
+// 정적 서버로 노출하면 안 되는 내부 경로(저장소 메타데이터, 에이전트 설정, 계획서, 작업용 스크립트, 문서)
+const BLOCKED_STATIC_SEGMENTS = new Set([".git", ".agents", ".antigravity", ".plans", "scratch", "node_modules"]);
+const BLOCKED_STATIC_EXTENSIONS = new Set([".md", ".cmd", ".bat", ".ps1"]);
+const BLOCKED_STATIC_FILES = new Set(["server.js"]);
+function isBlockedStaticPath(relativePath) {
+  const segments = String(relativePath || "").split(/[\\/]+/).filter(Boolean);
+  if (segments.some((segment) => BLOCKED_STATIC_SEGMENTS.has(segment.toLowerCase()))) return true;
+  const last = (segments[segments.length - 1] || "").toLowerCase();
+  if (segments.length === 1 && BLOCKED_STATIC_FILES.has(last)) return true;
+  return BLOCKED_STATIC_EXTENSIONS.has(path.extname(last));
+}
+const AI_REQUEST_TIMEOUT_MS = 180000;
+const AI_REQUEST_MAX_BYTES = 1024 * 1024;
 const send = (res, status, data) => { res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify(data)); };
 
 const defaultTxtsDir = fs.existsSync(path.join(root, "txts")) ? path.join(root, "txts") : root;
@@ -98,16 +129,21 @@ function readJsonBody(req, maxBytes = 150 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let overflowed = false;
     req.on("data", (chunk) => {
+      if (overflowed) return;
       total += chunk.length;
       if (total > maxBytes) {
-        req.destroy();
+        // 소켓을 끊지 않고 나머지 본문을 버려야 413 응답이 클라이언트에 전달된다.
+        overflowed = true;
+        chunks.length = 0;
         reject(new Error("요청 본문이 너무 큽니다."));
         return;
       }
       chunks.push(chunk);
     });
     req.on("end", () => {
+      if (overflowed) return;
       try {
         const text = Buffer.concat(chunks).toString("utf8").trim();
         resolve(text ? JSON.parse(text) : {});
@@ -251,7 +287,7 @@ Slide planning
 - Use 2-8 meaningful items on most slides. Do not create empty decorative objects merely to fill a layout.
 
 Template decision rules & matching criteria
-Compare the slide's key message and data structure against all 33 available templates, selecting the single variant that best conveys the information visually:
+Compare the slide's key message and data structure against all 41 available templates, selecting the single variant that best conveys the information visually:
 
 1. Text & Structure (2 templates):
    - bullet: findings, recommendations, bulleted summaries, or generic lists.
@@ -267,7 +303,7 @@ Compare the slide's key message and data structure against all 33 available temp
    - summaryTop: key summary banner on top + detail KPI cards below.
    - summaryBottom: detail KPI cards on top + key conclusion summary banner below.
 
-4. Process & Visual Diagrams (12 templates):
+4. Process & Visual Diagrams (16 templates):
    - process, chain, ribbonArrow: ordered step-by-step flows or cause-and-effect sequences.
    - timeline: chronological milestones or historical event paths.
    - cycle: continuous repeating closed-loop processes.
@@ -277,13 +313,21 @@ Compare the slide's key message and data structure against all 33 available temp
    - target: goal structures or concentric priority tiers.
    - quadrant: 2x2 matrix classification across two axes.
    - vs: direct two-way head-to-head opposition or before/after comparison.
+   - flowchart: start-to-end workflow with 3-7 ordered steps (first item = start, last item = end).
+   - mindmapSvg: one topic with 2-6 branches; write each item as "branch: sub1, sub2" when sub-points exist.
+   - fishbone: cause analysis of one problem; write each item as "cause category: detail".
+   - treemap: size comparison of parts; write every item as "label: number" using numbers from the source only.
 
-5. Data Charts & Tables (7 templates):
+5. Data Charts & Tables (11 templates):
    - column: vertical bar chart for category comparisons.
    - bar: horizontal bar chart for rankings or long-labeled categories.
    - line: line chart for time-series trends over time.
    - area: area chart for cumulative magnitude trends over time.
    - pie: pie chart for part-to-whole percentage proportions (up to 6 items).
+   - donut: part-to-whole composition with a highlighted total (up to 6 items).
+   - funnelChart: sequential stages whose counts shrink step by step (conversion pipeline).
+   - paretoChart: causes or categories ranked by frequency where a few dominate.
+   - histogramChart: counts per ordered numeric range bucket (labels like "0~10").
    - table: precise multi-column data table.
    - tableStats: main data table paired with side/bottom summary metric panels.
 
@@ -294,8 +338,8 @@ Matching Guidance
 
 Allowed variants
 - layout: cards_1col, cards_2col, cards_3col, cards_4col, sideAccent_1col, sideAccent_2col, sideAccent_3col, sideAccent_4col, summaryLeft, summaryRight, summaryTop, summaryBottom, table, tableStats.
-- diagram: process, timeline, pyramid, cycle, chain, ribbonArrow, funnel, venn, target, connectedCircles, quadrant, vs.
-- chart: column, line, pie, bar, area.
+- diagram: process, timeline, pyramid, cycle, chain, ribbonArrow, funnel, venn, target, connectedCircles, quadrant, vs, flowchart, mindmapSvg, fishbone, treemap.
+- chart: column, line, pie, bar, area, donut, funnelChart, paretoChart, histogramChart.
 
 Output contract
 Return one valid JSON object and nothing else:
@@ -306,7 +350,8 @@ Requirements
 - For bullet and mindmap, category and variant must be null.
 - For object, category and variant must be valid allowed values.
 - items must contain the visible text for bullet points, branches, cards, or diagram nodes in display order.
-- For chart slides, provide chartData and use an empty tableData array.
+- For chart slides, provide chartData (label + non-negative numeric value taken from the source) and use an empty tableData array. Never create a chart without real source numbers; use bullet instead.
+- For quadrant, provide at least 4 items.
 - For table or table-based layouts, provide tableData with a header row and use an empty chartData array.
 - For other slides, use empty arrays for unused chartData and tableData.
 - Before returning, verify slide count, schema validity, source fidelity, numerical accuracy, and that every selected visual matches its content.`; }
@@ -332,7 +377,16 @@ async function generate({ provider, model, apiKey, content, sourceType, slideCou
   let endpoint, headers, request;
   if (provider === "openai") { endpoint = "https://api.openai.com/v1/chat/completions"; headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` }; request = { model: selectedModel, response_format: { type: "json_object" }, messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userSource }] }; }
   else { endpoint = "https://api.anthropic.com/v1/messages"; headers = { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" }; request = { model: selectedModel, system: systemPrompt, max_tokens: 12000, messages: [{ role: "user", content: userSource }] }; }
-  const upstream = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(request) }), result = await upstream.json().catch(() => ({}));
+  let upstream;
+  try {
+    upstream = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(request), signal: AbortSignal.timeout(AI_REQUEST_TIMEOUT_MS) });
+  } catch (error) {
+    if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+      throw new Error(`AI 응답이 ${Math.round(AI_REQUEST_TIMEOUT_MS / 1000)}초 안에 도착하지 않았습니다. 입력 분량이나 슬라이드 장수를 줄여 다시 시도하세요.`);
+    }
+    throw new Error("AI 제공자에 연결하지 못했습니다. 인터넷 연결을 확인하세요.");
+  }
+  const result = await upstream.json().catch(() => ({}));
   if (!upstream.ok) throw new Error(result?.error?.message || "AI 제공자가 요청을 처리하지 못했습니다.");
   const raw = provider === "openai" ? result?.choices?.[0]?.message?.content : result?.content?.map((part) => part.text || "").join("\n"), presentation = cleanJson(raw);
   if (!Array.isArray(presentation.slides) || presentation.slides.length !== slideCount) throw new Error("AI가 요청한 장수의 슬라이드를 반환하지 않았습니다. 다시 시도하세요."); return presentation;
@@ -399,16 +453,57 @@ async function handleFsApi(req, res, reqPath) {
   }
 }
 
+async function handleGenerateApi(req, res) {
+  if (!isTrustedLocalClient(req)) {
+    return send(res, 403, { error: "Forbidden" });
+  }
+  let body;
+  try {
+    body = await readJsonBody(req, AI_REQUEST_MAX_BYTES);
+  } catch (error) {
+    const tooLarge = /너무 큽니다/.test(String(error?.message || ""));
+    return send(res, tooLarge ? 413 : 400, {
+      error: tooLarge ? "입력 내용이 너무 큽니다. 120,000자 이하로 줄여 다시 시도하세요." : (error.message || "AI 요청 형식이 올바르지 않습니다.")
+    });
+  }
+  try {
+    return send(res, 200, { presentation: await generate(body) });
+  } catch (error) {
+    return send(res, 400, { error: error.message || "AI 요청에 실패했습니다." });
+  }
+}
+
 const server = http.createServer((req, res) => {
+  try {
+    handleRequest(req, res);
+  } catch (error) {
+    console.error("Unhandled request error:", error?.message || error);
+    if (!res.headersSent) send(res, 500, { error: "Internal server error" });
+    else res.end();
+  }
+});
+
+function handleRequest(req, res) {
   const reqPath = (req.url || "/").split("?")[0];
   if (reqPath.startsWith("/api/fs/")) {
     void handleFsApi(req, res, reqPath);
     return;
   }
-  if (req.method === "POST" && reqPath === "/api/generate") { let raw = ""; req.on("data", (chunk) => { raw += chunk; if (raw.length > 130000) req.destroy(); }); req.on("end", async () => { try { send(res, 200, { presentation: await generate(JSON.parse(raw)) }); } catch (error) { send(res, 400, { error: error.message || "AI 요청에 실패했습니다." }); } }); return; }
+  if (req.method === "POST" && reqPath === "/api/generate") {
+    void handleGenerateApi(req, res);
+    return;
+  }
   if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: "Method not allowed" });
-  const relative = reqPath === "/" ? "index.html" : decodeURIComponent(reqPath).replace(/^\/+/, ""), filePath = path.resolve(root, relative);
+  let relative;
+  try {
+    relative = reqPath === "/" ? "index.html" : decodeURIComponent(reqPath).replace(/^\/+/, "");
+  } catch {
+    return send(res, 400, { error: "Bad request" });
+  }
+  if (relative.includes("\0")) return send(res, 400, { error: "Bad request" });
+  const filePath = path.resolve(root, relative);
   if (!filePath.startsWith(root + path.sep)) return send(res, 403, { error: "Forbidden" });
+  if (isBlockedStaticPath(path.relative(root, filePath))) return send(res, 403, { error: "Forbidden" });
   fs.readFile(filePath, (error, data) => {
     if (error) return send(res, error.code === "ENOENT" ? 404 : 500, { error: "File not found" });
     const ext = path.extname(filePath);
@@ -420,7 +515,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, headers);
     res.end(req.method === "HEAD" ? undefined : data);
   });
-});
+}
 
 const MAX_PORT_ATTEMPTS = 20;
 
